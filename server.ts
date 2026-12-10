@@ -1,0 +1,857 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import express from 'express';
+import { WebSocketServer } from 'ws';
+import type { WebSocket } from 'ws';
+import {
+  appendPersistentAuditEntry,
+  authenticateOperator,
+  claimInitialAdmin,
+  createOperatorAccount,
+  deletePersistentScript,
+  getAuthBootstrapState,
+  getPersistentAuditLedger,
+  listIoDispatches,
+  listOperatorSummaries,
+  listPersistentScripts,
+  OperatorIdentity,
+  OperatorRole,
+  recordIoDispatch,
+  savePersistentScript,
+  verifyBearerToken,
+} from './server/helixIndustrialStore';
+import {
+  executeModbusTcpLoopbackTransaction,
+  executeOscUdpLoopbackDispatch,
+  exportScriptToSmtLib2,
+  probeFfmpegCapability,
+} from './server/helixIndustrialIo';
+import {
+  solveSmtLib2Native,
+  verifyHelixScriptWithNativeSmt,
+} from './src/utils/helixNativeSmt';
+import {
+  executeHelixOffload,
+  HELIX_OFFLOAD_CAPABILITIES,
+  OffloadWorkloadId,
+} from './src/utils/helixOffloadEngine';
+import { muxVideoStreamToMp4 } from './server/helixMp4Muxer';
+
+interface ClientMeta {
+  clientId: string;
+  roomId: string;
+  ws: WebSocket;
+}
+
+interface RoomState {
+  roomId: string;
+  script: string;
+  pccSha256: string;
+  sceneNodesCount: number;
+  totalTriangles: number;
+  lastQpskSymbols: number[];
+  lastChannel: string;
+  lastPayload: string;
+  lastServerSha256: string;
+  frameCount: number;
+  updatedAt: string;
+  clients: Map<string, ClientMeta>;
+}
+
+const PORT = Number(process.env.PORT || 3000);
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+function requireOperator(
+  req: express.Request,
+  res: express.Response,
+  allowedRoles: OperatorRole[] = ['admin', 'operator', 'auditor'],
+): OperatorIdentity | null {
+  const identity = verifyBearerToken(req.headers.authorization);
+  if (!identity) {
+    res.status(401).json({ error: 'Autenticación requerida (Bearer token inválido o ausente).' });
+    return null;
+  }
+  if (!allowedRoles.includes(identity.role)) {
+    res.status(403).json({ error: `Rol ${identity.role} sin permisos para esta acción.` });
+    return null;
+  }
+  return identity;
+}
+
+const rooms = new Map<string, RoomState>();
+
+function getOrCreateRoom(roomId: string): RoomState {
+  const safeId = roomId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'helix-main';
+  let room = rooms.get(safeId);
+  if (!room) {
+    room = {
+      roomId: safeId,
+      script: '',
+      pccSha256: '',
+      sceneNodesCount: 0,
+      totalTriangles: 0,
+      lastQpskSymbols: [],
+      lastChannel: 'telemetry',
+      lastPayload: 'init',
+      lastServerSha256: '',
+      frameCount: 0,
+      updatedAt: new Date().toISOString(),
+      clients: new Map<string, ClientMeta>(),
+    };
+    rooms.set(safeId, room);
+  }
+  return room;
+}
+
+function sendJson(ws: WebSocket, payload: Record<string, unknown>): void {
+  if (ws.readyState === 1) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+function broadcastRoom(
+  room: RoomState,
+  payload: Record<string, unknown>,
+  excludeClientId?: string,
+): void {
+  const encoded = JSON.stringify(payload);
+  for (const [cid, meta] of room.clients.entries()) {
+    if (excludeClientId && cid === excludeClientId) continue;
+    if (meta.ws.readyState === 1) {
+      meta.ws.send(encoded);
+    }
+  }
+}
+
+function buildRoomSnapshot(room: RoomState) {
+  return {
+    type: 'ws:snapshot',
+    roomId: room.roomId,
+    peerCount: room.clients.size,
+    script: room.script,
+    pccSha256: room.pccSha256,
+    sceneNodesCount: room.sceneNodesCount,
+    totalTriangles: room.totalTriangles,
+    lastQpskSymbols: room.lastQpskSymbols,
+    lastChannel: room.lastChannel,
+    lastPayload: room.lastPayload,
+    lastServerSha256: room.lastServerSha256,
+    frameCount: room.frameCount,
+    updatedAt: room.updatedAt,
+  };
+}
+
+interface ServerVerifyResult {
+  valid: boolean;
+  errors: string[];
+  totalTriangles: number;
+  instructionCount: number;
+}
+
+function verifySceneScriptServer(script: string): ServerVerifyResult {
+  const lines = script.split(/\r?\n/);
+  const errors: string[] = [];
+  const blockStack: { type: string; line: number; loopFactor: number }[] = [];
+  let totalTriangles = 0;
+  let instructionCount = 0;
+
+  const activeLoopMultiplier = () =>
+    blockStack.reduce((acc, f) => (f.type === 'LOOP' ? acc * f.loopFactor : acc), 1);
+
+  lines.forEach((raw, idx) => {
+    const clean = raw.split('#')[0].trim();
+    if (!clean) return;
+    instructionCount++;
+    const parts = clean.split(/\s+/);
+    const head = parts[0].toUpperCase();
+    const args = parts.slice(1);
+    const lineNum = idx + 1;
+
+    if (head === 'IF') {
+      blockStack.push({ type: 'IF', line: lineNum, loopFactor: 1 });
+      if (args.length < 3) {
+        errors.push(`L${lineNum}: IF requiere 3 operandos.`);
+      }
+    } else if (head === 'ELSE') {
+      const top = blockStack[blockStack.length - 1];
+      if (!top || top.type !== 'IF') {
+        errors.push(`L${lineNum}: ELSE sin IF abierto.`);
+      } else {
+        top.type = 'ELSE';
+      }
+    } else if (head === 'LOOP') {
+      const cnt = Number(args[0]);
+      if (Number.isNaN(cnt) || cnt < 0 || cnt > 100) {
+        errors.push(`L${lineNum}: LOOP fuera de [0..100].`);
+        blockStack.push({ type: 'LOOP', line: lineNum, loopFactor: 1 });
+      } else {
+        blockStack.push({ type: 'LOOP', line: lineNum, loopFactor: Math.floor(cnt) });
+      }
+    } else if (head === 'END') {
+      if (blockStack.length === 0) {
+        errors.push(`L${lineNum}: END sin bloque previo.`);
+      } else {
+        blockStack.pop();
+      }
+    } else if (head === 'DIV' && args[1] === '0') {
+      errors.push(`L${lineNum}: división literal por cero rechazada.`);
+    } else if (head === 'MESH_NODE' || head === 'ᚠᛜ') {
+      const tris = Number(args[2] ?? '240');
+      const scale = Number(args[3] ?? '1');
+      if (!Number.isFinite(tris) || tris <= 0) {
+        errors.push(`L${lineNum}: conteo de triángulos inválido en MESH_NODE.`);
+      } else {
+        totalTriangles += tris * activeLoopMultiplier();
+        if (totalTriangles > 10000) {
+          errors.push(`L${lineNum}: SMT_MESH_BUDGET excedido (${totalTriangles} > 10000).`);
+        }
+      }
+      if (args[3] !== undefined && Number.isFinite(scale) && (scale <= 0 || scale > 8)) {
+        errors.push(`L${lineNum}: escala fuera de (0..8] en MESH_NODE.`);
+      }
+    } else if (head === 'MAT_ORM' || head === 'ᛟᛣ') {
+      for (let c = 1; c <= 3; c++) {
+        const val = Number(args[c]);
+        if (args[c] === undefined || (Number.isFinite(val) && (val < 0 || val > 1))) {
+          errors.push(`L${lineNum}: SMT_ORM_BOUNDS canal #${c} fuera de [0, 1].`);
+        }
+      }
+    } else if (head === 'BOOT' || head === 'ᛇᚢ') {
+      const cap = Number(args[0] ?? '1024');
+      if (!Number.isFinite(cap) || cap < 16 || cap > 65536) {
+        errors.push(`L${lineNum}: BOOT capacidad fuera de [16..65536].`);
+      }
+    } else if (head === 'CUBE_HEX' || head === 'ᛟᚷ') {
+      // CUBE_HEX <id> <f0..f5 in 0..33> [cx cy cz] [halfExtent]
+      for (let f = 1; f <= 6; f++) {
+        if (args[f] !== undefined) {
+          const val = Number(args[f]);
+          if (!Number.isFinite(val) || val < 0 || val > 33) {
+            errors.push(`L${lineNum}: SMT_VOXEL_BOUNDS cara #${f} fuera de [0..33].`);
+          }
+        }
+      }
+      if (args[10] !== undefined) {
+        const halfExt = Number(args[10]);
+        if (!Number.isFinite(halfExt) || halfExt <= 0 || halfExt > 16) {
+          errors.push(`L${lineNum}: SMT_VOXEL_BOUNDS halfExtent fuera de (0..16].`);
+        }
+      }
+    } else if (head === 'LIDAR_SCAN' || head === 'ᚣᛋ') {
+      const pts = Number(args[0] ?? '32');
+      if (!Number.isFinite(pts) || pts < 4 || pts > 4096) {
+        errors.push(`L${lineNum}: LIDAR_SCAN puntos fuera de [4..4096].`);
+      }
+    } else if (head === 'LAGRANGE_STEP' || head === 'ᛋᛞ') {
+      const dt = Number(args[0] ?? '0.016');
+      const tScale = Number(args[1] ?? '0.5');
+      const vScale = Number(args[2] ?? '0.5');
+      if (!Number.isFinite(dt) || dt <= 0 || dt > 0.25 || !Number.isFinite(tScale) || tScale < 0 || !Number.isFinite(vScale) || vScale < 0) {
+        errors.push(`L${lineNum}: SMT_LAGRANGIAN_ENERGY dt o escalas inválidas.`);
+      }
+    } else if (head === 'FRAME_SEQ' || head === 'ᛄᚹ') {
+      if (!args[0] || args[0].length > 64) {
+        errors.push(`L${lineNum}: FRAME_SEQ requiere nombre de secuencia válido.`);
+      }
+    } else if (head === 'GUARD_CUT' || head === 'ᚦᚹ') {
+      // GUARD_CUT <sourceId> <readyState> <hasFallback> [audioBus1 audioBus2 ...]
+      const readyState = Number(args[1] ?? '0');
+      const hasFallback = Number(args[2] ?? '0');
+      const audioBuses = args.slice(3);
+      if (readyState < 2 && hasFallback < 1) {
+        errors.push(`L${lineNum}: SMT_BROADCAST_GUARD fuente sin señal lista ni respaldo.`);
+      }
+      if (new Set(audioBuses).size !== audioBuses.length) {
+        errors.push(`L${lineNum}: SMT_BROADCAST_GUARD conflicto de exclusión mutua en bus de audio.`);
+      }
+    } else if (head === 'GEOM_SEAL' || head === 'ᛟᚹ') {
+      if (!args[0]) {
+        errors.push(`L${lineNum}: GEOM_SEAL requiere topología explícita.`);
+      }
+    } else if (head === 'CAUCHY_MAT' || head === 'ᚳᛗ') {
+      const vals = args.slice(0, 9).map((a) => Number(a));
+      if (vals.length >= 9 && vals.every((n) => Number.isFinite(n))) {
+        const det =
+          vals[0] * (vals[4] * vals[8] - vals[5] * vals[7]) -
+          vals[1] * (vals[3] * vals[8] - vals[5] * vals[6]) +
+          vals[2] * (vals[3] * vals[7] - vals[4] * vals[6]);
+        if (det <= 0.05) {
+          errors.push(`L${lineNum}: SMT_CAUCHY_JACOBIAN det(F)=${det.toFixed(4)} <= 0.05.`);
+        }
+      }
+    } else if (head === 'SDF_MORPH' || head === 'ᛜᛄ') {
+      const rho = Number(args[1] ?? '0.5');
+      if (!Number.isFinite(rho) || rho < 0 || rho > 1) {
+        errors.push(`L${lineNum}: SDF_MORPH rho=${rho} fuera de [0..1].`);
+      }
+    } else if (head === 'SOA_INIT' || head === 'ᚠᛗ') {
+      const cells = Number(args[0] ?? '16');
+      if (!Number.isInteger(cells) || cells < 1 || cells > 256 || cells * 28 > 1024 * 8) {
+        errors.push(`L${lineNum}: SMT_MEM_BOUNDS SOA_INIT capacidad=${cells} fuera de [1..256].`);
+      }
+    } else if (head === 'AGNT_NODE' || head === 'ᛈᛣ') {
+      const prime = Number(args[1] ?? '37');
+      const p33 = new Set([
+        2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53,
+        59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137,
+      ]);
+      if (!Number.isInteger(prime) || !p33.has(prime)) {
+        errors.push(`L${lineNum}: P33_DENOMINATOR AGNT_NODE primo=${args[1]} fuera de subanillo P33.`);
+      }
+    }
+  });
+
+  blockStack.forEach((b) => {
+    errors.push(`L${b.line}: bloque ${b.type} sin cierre END.`);
+  });
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    totalTriangles,
+    instructionCount,
+  };
+}
+
+async function startServer(): Promise<void> {
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    let totalPeers = 0;
+    for (const r of rooms.values()) {
+      totalPeers += r.clients.size;
+    }
+    res.json({
+      ok: true,
+      service: 'helix-ws-relay',
+      rooms: rooms.size,
+      peers: totalPeers,
+      uptimeSec: Math.round(process.uptime()),
+    });
+  });
+
+  app.get('/api/rooms/:roomId', (req, res) => {
+    const room = getOrCreateRoom(req.params.roomId);
+    res.json(buildRoomSnapshot(room));
+  });
+
+  app.post('/api/verify', (req, res) => {
+    const script = typeof req.body?.script === 'string' ? req.body.script : '';
+    if (!script.trim() || script.length > 32768) {
+      res.status(400).json({ valid: false, errors: ['Script vacío o excede 32 KB.'], totalTriangles: 0, instructionCount: 0 });
+      return;
+    }
+    res.json(verifySceneScriptServer(script));
+  });
+
+  // --- Auth & RBAC (First-Run Claim + Scrypt + Bearer HMAC) ---
+  app.get('/api/auth/status', (req, res) => {
+    const boot = getAuthBootstrapState();
+    const identity = verifyBearerToken(req.headers.authorization);
+    res.json({
+      ...boot,
+      authenticated: identity !== null,
+      operator: identity,
+    });
+  });
+
+  app.post('/api/auth/claim-admin', (req, res) => {
+    const username = typeof req.body?.username === 'string' ? req.body.username : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const result = claimInitialAdmin(username, password);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({
+      operator: result.identity,
+      token: result.token,
+    });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const username = typeof req.body?.username === 'string' ? req.body.username : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const result = authenticateOperator(username, password);
+    if (!result.ok) {
+      res.status(401).json({ error: result.error });
+      return;
+    }
+    res.json({
+      operator: result.identity,
+      token: result.token,
+    });
+  });
+
+  app.get('/api/auth/operators', (req, res) => {
+    const identity = requireOperator(req, res, ['admin']);
+    if (!identity) return;
+    res.json({ operators: listOperatorSummaries() });
+  });
+
+  app.post('/api/auth/operators', (req, res) => {
+    const identity = requireOperator(req, res, ['admin']);
+    if (!identity) return;
+    const username = typeof req.body?.username === 'string' ? req.body.username : '';
+    const role = (typeof req.body?.role === 'string' ? req.body.role : 'operator') as OperatorRole;
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const created = createOperatorAccount(username, role, password);
+    if (!created.ok) {
+      res.status(400).json({ error: created.error });
+      return;
+    }
+    res.json(created);
+  });
+
+  // --- Persistent Merkle Audit Ledger (SQLite WAL) ---
+  app.get('/api/audit-ledger', (_req, res) => {
+    res.json(getPersistentAuditLedger(50));
+  });
+
+  app.post('/api/industrial-audit', (req, res) => {
+    const identity = requireOperator(req, res, ['admin', 'operator', 'auditor']);
+    if (!identity) return;
+
+    const script = typeof req.body?.script === 'string' ? req.body.script : '';
+    const rawLabel = typeof req.body?.label === 'string' ? req.body.label : 'audit-script';
+    const label = rawLabel.replace(/[^a-zA-Z0-9._ -]/g, '').trim().slice(0, 64) || 'audit-script';
+
+    if (!script.trim() || script.length > 32768) {
+      res.status(400).json({
+        error: 'El script debe ser texto no vacío de máximo 32 KB.',
+      });
+      return;
+    }
+
+    const startedNs = process.hrtime.bigint();
+    const verification = verifySceneScriptServer(script);
+    const elapsedMs = Number(process.hrtime.bigint() - startedNs) / 1_000_000;
+    const scriptSha256 = crypto.createHash('sha256').update(script).digest('hex');
+
+    const { entry, chainIntact } = appendPersistentAuditEntry({
+      operator: identity,
+      label,
+      scriptSha256,
+      valid: verification.valid,
+      instructionCount: verification.instructionCount,
+      totalTriangles: verification.totalTriangles,
+      errors: verification.errors,
+    });
+
+    res.json({
+      entry,
+      verifyLatencyMs: Number(elapsedMs.toFixed(4)),
+      chainIntact,
+    });
+  });
+
+  // --- Persistent Verified Scripts Store (SQLite WAL) ---
+  app.get('/api/scripts', (_req, res) => {
+    res.json({ scripts: listPersistentScripts() });
+  });
+
+  app.post('/api/scripts', (req, res) => {
+    const identity = requireOperator(req, res, ['admin', 'operator']);
+    if (!identity) return;
+
+    const name = typeof req.body?.name === 'string' ? req.body.name : '';
+    const script = typeof req.body?.script === 'string' ? req.body.script : '';
+    if (!name.trim() || !script.trim() || script.length > 32768) {
+      res.status(400).json({ error: 'Nombre y script válidos requeridos (máx 32 KB).' });
+      return;
+    }
+
+    const check = verifySceneScriptServer(script);
+    if (!check.valid) {
+      res.status(422).json({
+        error: `Rechazado por SMT del servidor: ${check.errors[0] ?? 'invariante incumplida'}`,
+        errors: check.errors,
+      });
+      return;
+    }
+
+    const pccSha256 = crypto.createHash('sha256').update(script).digest('hex');
+    const saved = savePersistentScript({
+      name,
+      script,
+      pccSha256,
+      valid: check.valid,
+      createdBy: identity.username,
+    });
+    res.json({ saved });
+  });
+
+  app.delete('/api/scripts/:id', (req, res) => {
+    const identity = requireOperator(req, res, ['admin']);
+    if (!identity) return;
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'ID inválido.' });
+      return;
+    }
+    res.json({ deleted: deletePersistentScript(id) });
+  });
+
+  // --- Industrial Hardware / Broadcast Protocol Bridges & SMT-LIBv2 ---
+  app.get('/api/io/capabilities', async (_req, res) => {
+    const ffmpeg = await probeFfmpegCapability();
+    res.json({
+      sqlitePersistence: true,
+      modbusTcpReady: true,
+      oscUdpReady: true,
+      ffmpeg,
+      dispatches: listIoDispatches(20),
+    });
+  });
+
+  app.post('/api/export-smt2', (req, res) => {
+    const script = typeof req.body?.script === 'string' ? req.body.script : '';
+    if (!script.trim() || script.length > 32768) {
+      res.status(400).json({ error: 'Script vacío o excede 32 KB.' });
+      return;
+    }
+    res.json({ smt2: exportScriptToSmtLib2(script) });
+  });
+
+  app.post('/api/native-smt', (req, res) => {
+    const smt2 = typeof req.body?.smt2 === 'string' ? req.body.smt2 : '';
+    const script = typeof req.body?.script === 'string' ? req.body.script : '';
+    if (!smt2.trim() && !script.trim()) {
+      res.status(400).json({ error: 'Proporciona smt2 o script HELIX para verificar.' });
+      return;
+    }
+    if (smt2.length > 65536 || script.length > 32768) {
+      res.status(400).json({ error: 'Entrada excede el límite permitido.' });
+      return;
+    }
+    const result = smt2.trim()
+      ? solveSmtLib2Native(smt2)
+      : verifyHelixScriptWithNativeSmt(script, 'SERVER_NATIVE_SMT');
+    res.json(result);
+  });
+
+  app.get('/api/helix-engine/capabilities', (_req, res) => {
+    res.json({
+      engine: 'HELIX-UNIFIED-ENGINE',
+      capabilities: HELIX_OFFLOAD_CAPABILITIES,
+    });
+  });
+
+  app.post('/api/helix-engine/offload', (req, res) => {
+    const workload = String(req.body?.workload || '') as OffloadWorkloadId;
+    const validIds = new Set(HELIX_OFFLOAD_CAPABILITIES.map((c) => c.id));
+    if (!validIds.has(workload)) {
+      res.status(400).json({ error: `Workload desconocido: ${workload}` });
+      return;
+    }
+    const params =
+      req.body?.params && typeof req.body.params === 'object' && !Array.isArray(req.body.params)
+        ? (req.body.params as Record<string, unknown>)
+        : {};
+    const result = executeHelixOffload(workload, params);
+    res.json(result);
+  });
+
+  app.post('/api/mp4-mux', express.json({ limit: '8mb' }), async (req, res) => {
+    const videoBase64 = typeof req.body?.videoBase64 === 'string' ? req.body.videoBase64 : '';
+    const audioWavBase64 = typeof req.body?.audioWavBase64 === 'string' ? req.body.audioWavBase64 : undefined;
+    const jobId = typeof req.body?.jobId === 'string' ? req.body.jobId : 'helix_capture';
+    const fps = Number(req.body?.fps ?? 30);
+    const videoFormat = req.body?.videoFormat === 'webm' ? 'webm' : 'h264';
+    if (!videoBase64.trim()) {
+      res.status(400).json({ ok: false, error: 'Se requiere videoBase64 para muxing MP4.' });
+      return;
+    }
+    try {
+      const muxed = await muxVideoStreamToMp4({
+        jobId,
+        fps,
+        videoBase64,
+        audioWavBase64,
+        videoFormat,
+      });
+      res.json(muxed);
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Fallo en muxing MP4.',
+      });
+    }
+  });
+
+  app.post('/api/io/modbus-loopback', async (req, res) => {
+    const identity = requireOperator(req, res, ['admin', 'operator']);
+    if (!identity) return;
+
+    const unitId = Math.max(1, Math.min(247, Math.trunc(Number(req.body?.unitId ?? 1))));
+    const startRegister = Math.max(0, Math.min(65535, Math.trunc(Number(req.body?.startRegister ?? 100))));
+    const rawRegs = Array.isArray(req.body?.registers) ? req.body.registers : [1, 457, 33, 16];
+    const registers = rawRegs
+      .slice(0, 16)
+      .map((r: unknown) => Math.max(0, Math.min(65535, Math.round(Number(r) || 0))));
+
+    try {
+      const dispatch = await executeModbusTcpLoopbackTransaction(unitId, startRegister, registers);
+      const record = recordIoDispatch({
+        protocol: dispatch.protocol,
+        targetEndpoint: dispatch.targetEndpoint,
+        payloadSummary: dispatch.decodedSummary,
+        wireHex: dispatch.wireHex,
+        roundtripVerified: dispatch.roundtripVerified,
+        latencyMs: dispatch.latencyMs,
+        operatorName: identity.username,
+      });
+      res.json({ dispatch, record });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Fallo en transacción Modbus TCP.',
+      });
+    }
+  });
+
+  app.post('/api/io/osc-loopback', async (req, res) => {
+    const identity = requireOperator(req, res, ['admin', 'operator']);
+    if (!identity) return;
+
+    const rawAddr = typeof req.body?.address === 'string' ? req.body.address : '/helix/guard/cut';
+    const address = '/' + rawAddr.replace(/[^a-zA-Z0-9/_-]/g, '').replace(/^\/+/, '').slice(0, 64);
+    const rawArgs = Array.isArray(req.body?.args) ? req.body.args : [1, 457.84, 'CAM_1'];
+    const safeArgs = rawArgs
+      .slice(0, 8)
+      .map((a: unknown) => (typeof a === 'number' && Number.isFinite(a) ? a : String(a).slice(0, 48)));
+
+    try {
+      const dispatch = await executeOscUdpLoopbackDispatch(address, safeArgs);
+      const record = recordIoDispatch({
+        protocol: dispatch.protocol,
+        targetEndpoint: dispatch.targetEndpoint,
+        payloadSummary: dispatch.decodedSummary,
+        wireHex: dispatch.wireHex,
+        roundtripVerified: dispatch.roundtripVerified,
+        latencyMs: dispatch.latencyMs,
+        operatorName: identity.username,
+      });
+      res.json({ dispatch, record });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Fallo en despacho OSC UDP.',
+      });
+    }
+  });
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (req, socket, head) => {
+    const url = req.url || '';
+    if (!url.startsWith('/ws')) {
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  });
+
+  wss.on('connection', (ws, req) => {
+    const reqUrl = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
+    const initialRoom = reqUrl.searchParams.get('room') || 'helix-main';
+    const clientId = crypto.randomUUID().slice(0, 8);
+    let currentRoom = getOrCreateRoom(initialRoom);
+
+    const meta: ClientMeta = {
+      clientId,
+      roomId: currentRoom.roomId,
+      ws,
+    };
+    currentRoom.clients.set(clientId, meta);
+
+    sendJson(ws, {
+      ...buildRoomSnapshot(currentRoom),
+      clientId,
+    });
+    broadcastRoom(currentRoom, {
+      type: 'ws:peers',
+      roomId: currentRoom.roomId,
+      peerCount: currentRoom.clients.size,
+    });
+
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString()) as Record<string, unknown>;
+        const type = String(msg.type || '');
+
+        if (type === 'ws:ping') {
+          sendJson(ws, {
+            type: 'ws:pong',
+            clientTs: Number(msg.clientTs || 0),
+            serverTs: Date.now(),
+          });
+          return;
+        }
+
+        if (type === 'ws:join') {
+          const nextRoomId = String(msg.roomId || 'helix-main');
+          if (nextRoomId !== currentRoom.roomId) {
+            currentRoom.clients.delete(clientId);
+            broadcastRoom(currentRoom, {
+              type: 'ws:peers',
+              roomId: currentRoom.roomId,
+              peerCount: currentRoom.clients.size,
+            });
+            currentRoom = getOrCreateRoom(nextRoomId);
+            meta.roomId = currentRoom.roomId;
+            currentRoom.clients.set(clientId, meta);
+          }
+          sendJson(ws, {
+            ...buildRoomSnapshot(currentRoom),
+            clientId,
+          });
+          broadcastRoom(currentRoom, {
+            type: 'ws:peers',
+            roomId: currentRoom.roomId,
+            peerCount: currentRoom.clients.size,
+          });
+          return;
+        }
+
+        if (type === 'ws:sync_scene') {
+          const script = typeof msg.script === 'string' ? msg.script : '';
+          const pccSha256 = typeof msg.pccSha256 === 'string' ? msg.pccSha256 : '';
+          const sceneNodesCount = Number(msg.sceneNodesCount || 0);
+          const totalTriangles = Number(msg.totalTriangles || 0);
+          if (script.length > 0 && script.length <= 32768) {
+            const serverCheck = verifySceneScriptServer(script);
+            if (!serverCheck.valid) {
+              sendJson(ws, {
+                type: 'ws:error',
+                detail: `Rechazado por verificador de servidor: ${serverCheck.errors[0]}`,
+              });
+              return;
+            }
+            currentRoom.script = script;
+            currentRoom.pccSha256 = pccSha256;
+            currentRoom.sceneNodesCount = sceneNodesCount;
+            currentRoom.totalTriangles = serverCheck.totalTriangles || totalTriangles;
+            currentRoom.updatedAt = new Date().toISOString();
+            broadcastRoom(
+              currentRoom,
+              {
+                type: 'ws:scene_updated',
+                roomId: currentRoom.roomId,
+                senderId: clientId,
+                script,
+                pccSha256,
+                sceneNodesCount,
+                totalTriangles,
+                updatedAt: currentRoom.updatedAt,
+              },
+              clientId,
+            );
+            sendJson(ws, {
+              type: 'ws:scene_ack',
+              roomId: currentRoom.roomId,
+              pccSha256,
+              peerCount: currentRoom.clients.size,
+            });
+          }
+          return;
+        }
+
+        if (type === 'ws:qpsk132') {
+          const syms = Array.isArray(msg.symbols)
+            ? msg.symbols.map((v) => Number(v) & 0x3).slice(0, 66)
+            : [];
+          if (syms.length !== 66) {
+            sendJson(ws, {
+              type: 'ws:error',
+              detail: 'QPSK Z4 exige exactamente 66 símbolos (132 bits).',
+            });
+            return;
+          }
+          const channel = String(msg.channel || 'telemetry').slice(0, 40);
+          const payload = String(msg.payload || 'frame').slice(0, 120);
+          const clientTs = Number(msg.clientTs || Date.now());
+          const digest = crypto
+            .createHash('sha256')
+            .update(`${currentRoom.roomId}|${channel}|${payload}|${syms.join(',')}`)
+            .digest('hex');
+
+          currentRoom.lastQpskSymbols = syms;
+          currentRoom.lastChannel = channel;
+          currentRoom.lastPayload = payload;
+          currentRoom.lastServerSha256 = digest;
+          currentRoom.frameCount += 1;
+          currentRoom.updatedAt = new Date().toISOString();
+
+          const packet = {
+            type: 'ws:qpsk_frame',
+            roomId: currentRoom.roomId,
+            senderId: clientId,
+            channel,
+            payload,
+            symbols: syms,
+            serverSha256: digest,
+            frameCount: currentRoom.frameCount,
+            clientTs,
+            serverTs: Date.now(),
+          };
+          sendJson(ws, {
+            ...packet,
+            type: 'ws:qpsk_ack',
+            peerCount: currentRoom.clients.size,
+          });
+          broadcastRoom(currentRoom, packet, clientId);
+        }
+      } catch {
+        sendJson(ws, {
+          type: 'ws:error',
+          detail: 'Trama JSON malformada en canal WebSocket.',
+        });
+      }
+    });
+
+    const cleanup = () => {
+      currentRoom.clients.delete(clientId);
+      broadcastRoom(currentRoom, {
+        type: 'ws:peers',
+        roomId: currentRoom.roomId,
+        peerCount: currentRoom.clients.size,
+      });
+    };
+
+    ws.on('close', cleanup);
+    ws.on('error', cleanup);
+  });
+
+  if (IS_PROD) {
+    const distDir = path.resolve('dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      const indexFile = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+      } else {
+        res.status(404).send('Build not found. Run npm run build.');
+      }
+    });
+  } else {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`[Helix Server] Express + WebSocket (/ws) en http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[Helix Server] Error fatal de arranque:', err);
+  process.exit(1);
+});

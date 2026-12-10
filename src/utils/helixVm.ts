@@ -58,6 +58,7 @@ import {
   setHoloVoxelCube,
   stepLagrangianUnified,
 } from './helixUnifiedEngine';
+import { runExhaustive23LawUnification } from './helixGrandUnification';
 import {
   BidirectionalTimelineRecorder,
   ChoreographyMood,
@@ -478,6 +479,8 @@ export function compileHelixScript(
       'ᛄᚱ': { opcode: 'ACT_CHOREO', glyphs: 'ᛄᚱ' },
       AGNT_NODE: { opcode: 'AGNT_NODE', glyphs: 'ᛈᛣ' },
       'ᛈᛣ': { opcode: 'AGNT_NODE', glyphs: 'ᛈᛣ' },
+      OMEGA_UNIFY: { opcode: 'OMEGA_UNIFY', glyphs: 'ᛇᛥ' },
+      'ᛇᛥ': { opcode: 'OMEGA_UNIFY', glyphs: 'ᛇᛥ' },
     };
 
     const vocabMatch = byGlyphs.get(head) ?? byOpcode.get(head.toUpperCase());
@@ -759,7 +762,8 @@ export function verifyHelixProgram(
       op === 'REC_MP4' ||
       op === 'SDF_MORPH' ||
       op === 'ACT_CHOREO' ||
-      op === 'AGNT_NODE';
+      op === 'AGNT_NODE' ||
+      op === 'OMEGA_UNIFY';
 
     if (needsBoot && !seenBoot) {
       findings.push({
@@ -891,6 +895,7 @@ function opcodeBytecode(opcode: string): string {
     SDF_MORPH: 'DB',
     ACT_CHOREO: 'DC',
     AGNT_NODE: 'DD',
+    OMEGA_UNIFY: 'DE',
   };
   return table[opcode] ?? 'F0';
 }
@@ -1807,6 +1812,35 @@ export function stepHelixVmWithPc(
       next.variables[`${agentId}_hz`] = Number(p33.frequencyHz.toFixed(2));
       return ok(
         `AGNT_NODE "${agentId}" (P${primeVal} · ${p33.glyph} ${p33.osTag}, 28 B Zero-GC, f=${p33.frequencyHz.toFixed(2)}Hz).`,
+      );
+    }
+
+    case 'OMEGA_UNIFY': {
+      const stepsVal = Math.round(resolveNumeric(inst.args[0] ?? '128', next.variables));
+      const destVar = inst.args[1];
+      if (!Number.isFinite(stepsVal) || stepsVal < 1 || stepsVal > 4096) {
+        return fail(`SMT_LAGRANGIAN_ENERGY: OMEGA_UNIFY pasos=${stepsVal} fuera de [1..4096].`);
+      }
+      const report = runExhaustive23LawUnification();
+      next.variables['OMEGA_COLOR_HUE'] = report.singleColor.hueDeg;
+      next.variables['OMEGA_FREQ_HZ'] = report.singleFrequencyHz;
+      next.variables['OMEGA_Q16_X'] = report.singleLaw.q16Parity.xFloat;
+      next.variables['OMEGA_FUSIONS'] = report.totalFusionsExecuted;
+      if (destVar) {
+        next.variables[destVar] = report.singleLaw.q16Parity.normSqFloat;
+      }
+      next.persistedRegisters['OMEGA_COLOR_HEX'] = report.singleColor.colorHex;
+      next.persistedRegisters['OMEGA_REACTION'] = report.singleReaction.id;
+      next.persistedRegisters['OMEGA_LAW_P33'] = report.singleLaw.lagrangianExactFraction;
+      next.persistedRegisters['OMEGA_Q16_DIGEST'] = report.singleLaw.q16Parity.fnv1aDigestHex;
+      next.lagrangian = {
+        ...next.lagrangian,
+        lagrangianL: Number(report.singleLaw.lagrangianExactDecimal.slice(0, 10)),
+        hamiltonianH: report.singleLaw.q16Parity.normSqFloat,
+        actionIntegralS: Number(report.singleLaw.lagrangianExactDecimal.slice(0, 10)) * stepsVal * 0.016,
+      };
+      return ok(
+        `OMEGA_UNIFY (${report.totalFusionsExecuted} fusiones -> 1 Ley): Color=${report.singleColor.colorHex} | Reacción=${report.singleReaction.id} | ℒ=${report.singleLaw.lagrangianExactFraction} | Q16=${report.singleLaw.q16Parity.fnv1aDigestHex}.`,
       );
     }
 

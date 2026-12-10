@@ -572,6 +572,7 @@ const CANONICAL_OPCODE_GLYPH_MAP: Record<string, string> = {
   GUARD_CUT: 'ᚦᚹ',
   MERKLE_SEAL: 'ᚫᚪ',
   AGNT_NODE: 'ᛈᛣ',
+  OMEGA_UNIFY: 'ᛇᛥ',
 };
 
 const OPERATOR_BASIS_GLYPHS: Record<string, string> = {

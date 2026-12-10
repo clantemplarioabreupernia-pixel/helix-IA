@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { INITIAL_COMPOUND_VOCABULARY } from '../src/data/vocabulary';
-import { stepDeterministicQ16System } from '../src/utils/helixFixedPoint';
+import {
+  stepDeterministicQ16System,
+  stepUnifiedOmegaQ16,
+} from '../src/utils/helixFixedPoint';
+import { runExhaustive23LawUnification } from '../src/utils/helixGrandUnification';
+import { buildP33IsomorphismMatrix } from '../src/utils/helixSystemReport';
 import { HelixUniversalCompilerV2 } from '../src/utils/helixKernelV2';
 import { buildHelixSiliconGoProject } from '../src/utils/helixGoDistribution';
 import {
@@ -40,7 +45,7 @@ function main(): void {
   checkJsonNoBom('src/data/helix_dna_catalog.json');
   console.log('[OK] JSON artifacts parsed cleanly without UTF-8 BOM.');
 
-  // 2. Run full verification suite (52 tests)
+  // 2. Run full verification suite (55 tests)
   const tests = runHelixTestSuite();
   const failed = tests.filter((t) => !t.passed);
   for (const t of tests) {
@@ -53,13 +58,44 @@ function main(): void {
     process.exit(1);
   }
 
-  // 3. Print Q16.16 cross-runtime bit-exact reference vector, verify live C99/Python execution, baselines & 30-run ablation
+  // 3. Print Q16.16 + Ω_1 Unified cross-runtime reference vectors & verify live C99/Python3 execution
   const q16Ref = stepDeterministicQ16System(256);
+  const omegaRef = stepUnifiedOmegaQ16(128);
+  const grandUni = runExhaustive23LawUnification();
+  const { audit: p33Audit } = buildP33IsomorphismMatrix(grandUni);
   console.log('[Q16_PARITY]', JSON.stringify(q16Ref));
+  console.log('[OMEGA_UNIFY_PARITY]', JSON.stringify(omegaRef));
+  console.log(
+    '[GRAND_UNIFICATION_23_TO_1]',
+    JSON.stringify({
+      lawsCount: grandUni.lawsCount,
+      pairwise: grandUni.pairwiseCombinationsCount,
+      hierarchical: grandUni.hierarchicalRecombinationsCount,
+      totalFusions: grandUni.totalFusionsExecuted,
+      remainingPairs: grandUni.remainingUnmergedPairs,
+      singleColorHex: grandUni.singleColor.colorHex,
+      singleColorRgb: grandUni.singleColor.rgb,
+      wavelengthNm: grandUni.singleColor.effectiveWavelengthNm,
+      singleFreqHz: grandUni.singleFrequencyHz,
+      singleNote: grandUni.singleNoteName,
+      singleReaction: grandUni.singleReaction.name,
+      detF: grandUni.singleReaction.jacobianDetF,
+      commutatorResidueMean: grandUni.singleReaction.commutatorResidueMean,
+      lagrangianExactFraction: grandUni.singleLaw.lagrangianExactFraction,
+      lagrangianExactDecimal: grandUni.singleLaw.lagrangianExactDecimal,
+      denominatorInP33: grandUni.singleLaw.lagrangianDenominatorInP33,
+      kaluzaPhaseRad: grandUni.singleLaw.kaluzaCompactPhaseRad,
+      strongestPair: grandUni.strongestPairInteraction,
+      findings: grandUni.findings,
+    }),
+  );
+  console.log('[METHODS_6_TO_10]', JSON.stringify(grandUni.tenMethodsSummary));
+  console.log('[P33_BIJECTION_COUNTS]', JSON.stringify(p33Audit));
 
   const compilerV2 = new HelixUniversalCompilerV2();
   const samplePrimes = [2, 3, 5, 37, 137];
   const expectedLine = `Q16_POS=${q16Ref.finalPosQ16} Q16_VEL=${q16Ref.finalVelQ16} FNV1A=${q16Ref.fnv1aDigestHex}`;
+  const expectedOmegaLine = `OMEGA_Q16=(${omegaRef.finalXQ16},${omegaRef.finalYQ16},${omegaRef.finalZQ16}) OMEGA_FNV1A=${omegaRef.fnv1aDigestHex}`;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'helix-parity-'));
   let c99ParityOk: boolean | null = null;
   let pyParityOk: boolean | null = null;
@@ -72,9 +108,9 @@ function main(): void {
       fs.writeFileSync(cPath, c99Src, 'utf8');
       execFileSync('gcc', ['-O2', '-std=c99', cPath, '-o', binPath], { stdio: 'pipe' });
       const cOut = execFileSync(binPath, [], { encoding: 'utf8' }).trim();
-      c99ParityOk = cOut.includes(expectedLine);
+      c99ParityOk = cOut.includes(expectedLine) && cOut.includes(expectedOmegaLine);
       if (!c99ParityOk) {
-        console.error(`[FAIL] C99 Q16 parity mismatch: "${cOut}"`);
+        console.error(`[FAIL] C99 Q16/OMEGA parity mismatch: "${cOut}" (expected "${expectedLine}" and "${expectedOmegaLine}")`);
         process.exit(1);
       }
     } catch (err) {
@@ -87,10 +123,10 @@ function main(): void {
       const pyPath = path.join(tmpDir, 'helix_q16.py');
       fs.writeFileSync(pyPath, pySrc, 'utf8');
       const pyOut = execFileSync('python3', [pyPath], { encoding: 'utf8' }).trim();
-      const expectedPy = `(${q16Ref.finalPosQ16}, ${q16Ref.finalVelQ16}, '${q16Ref.fnv1aDigestHex}')`;
+      const expectedPy = `(${q16Ref.finalPosQ16}, ${q16Ref.finalVelQ16}, '${q16Ref.fnv1aDigestHex}') (${omegaRef.finalXQ16}, ${omegaRef.finalYQ16}, ${omegaRef.finalZQ16}, '${omegaRef.fnv1aDigestHex}')`;
       pyParityOk = pyOut === expectedPy;
       if (!pyParityOk) {
-        console.error(`[FAIL] Python3 Q16 parity mismatch: "${pyOut}" !== "${expectedPy}"`);
+        console.error(`[FAIL] Python3 Q16/OMEGA parity mismatch: "${pyOut}" !== "${expectedPy}"`);
         process.exit(1);
       }
     } catch (err) {
@@ -100,7 +136,7 @@ function main(): void {
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-  console.log('[CROSS_RUNTIME_EXEC]', JSON.stringify({ c99GccVerified: c99ParityOk, python3Verified: pyParityOk, expectedDigest: q16Ref.fnv1aDigestHex }));
+  console.log('[CROSS_RUNTIME_EXEC]', JSON.stringify({ c99GccVerified: c99ParityOk, python3Verified: pyParityOk, expectedDigest: q16Ref.fnv1aDigestHex, expectedOmegaDigest: omegaRef.fnv1aDigestHex }));
 
   const baselines = runScientificComparativeBaselines(INITIAL_COMPOUND_VOCABULARY);
   console.log('[BASELINES]', JSON.stringify(baselines));

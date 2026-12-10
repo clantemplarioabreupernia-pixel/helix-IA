@@ -38,6 +38,10 @@ import {
   OffloadWorkloadId,
 } from './src/utils/helixOffloadEngine';
 import { muxVideoStreamToMp4 } from './server/helixMp4Muxer';
+import {
+  compileCinemaProjectToGaldr,
+  GaldrSceneSequencePackage,
+} from './src/utils/helixCinemaPipeline';
 
 interface ClientMeta {
   clientId: string;
@@ -81,6 +85,12 @@ function requireOperator(
 }
 
 const rooms = new Map<string, RoomState>();
+let latestGaldrPackage: GaldrSceneSequencePackage = compileCinemaProjectToGaldr({
+  prompt: 'Inicialización de emisión ORYGEN × HELIX sobre anillo P₃₃',
+  lutId: 'orygen_cyan_gold',
+  targetFps: 60,
+});
+const tvScreensRegistry = new Map<string, { screenId: string; label: string; connectedAt: string }>();
 
 function getOrCreateRoom(roomId: string): RoomState {
   const safeId = roomId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'helix-main';
@@ -140,6 +150,8 @@ function buildRoomSnapshot(room: RoomState) {
     lastServerSha256: room.lastServerSha256,
     frameCount: room.frameCount,
     updatedAt: room.updatedAt,
+    galdrLatest: latestGaldrPackage,
+    tvScreensCount: Math.max(1, room.clients.size),
   };
 }
 
@@ -642,6 +654,157 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // --- Puentes Operativos Cinema AI: Ollama (:11434) -> SMT PROVEN_SAT -> .galdr.json + Smart TV Broadcast ---
+  app.post('/api/helix/ollama-galdr', async (req, res) => {
+    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+    if (!prompt || prompt.length > 4096) {
+      res.status(400).json({ error: 'El prompt debe tener entre 1 y 4096 caracteres.' });
+      return;
+    }
+
+    const ollamaUrlRaw =
+      typeof req.body?.ollamaUrl === 'string' && req.body.ollamaUrl.trim()
+        ? req.body.ollamaUrl.trim()
+        : 'http://127.0.0.1:11434';
+    const model =
+      typeof req.body?.model === 'string' && req.body.model.trim()
+        ? req.body.model.trim().slice(0, 64)
+        : 'qwen2.5:7b';
+    const lutId = typeof req.body?.lutId === 'string' ? req.body.lutId : 'orygen_cyan_gold';
+    const targetFps = req.body?.targetFps === 120 ? 120 : 60;
+    const autoBroadcast = Boolean(req.body?.autoBroadcast);
+
+    let sourceEngine: 'ollama_local' | 'helix_deterministic_aduana' = 'helix_deterministic_aduana';
+    let ollamaRawExcerpt = '';
+    let ollamaProbeDetail = 'Daemon local :11434 inactivo en este host; ejecutando aduana neuro-simbólica determinista HELIX.';
+    let proposedLines: string[] | undefined;
+
+    // Validar que ollamaUrl apunte estrictamente a http/https para evitar SSRF de esquemas no válidos
+    let safeEndpoint = 'http://127.0.0.1:11434/api/generate';
+    try {
+      const parsed = new URL(ollamaUrlRaw);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        safeEndpoint = `${parsed.origin}/api/generate`;
+      }
+    } catch {
+      safeEndpoint = 'http://127.0.0.1:11434/api/generate';
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2200);
+      const ollamaResp = await fetch(safeEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model,
+          stream: false,
+          prompt: `Eres el compilador cinematográfico HELIX P33. Responde SOLO líneas HELIX válidas (MESH_NODE, MAT_ORM, LAGRANGE_STEP, FRAME_SEQ) para la escena: ${prompt}`,
+        }),
+      });
+      clearTimeout(timer);
+
+      if (ollamaResp.ok) {
+        const json = (await ollamaResp.json()) as { response?: string };
+        const text = typeof json.response === 'string' ? json.response : '';
+        ollamaRawExcerpt = text.slice(0, 320);
+        const extracted = text
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => /^(MESH_NODE|MAT_ORM|LAGRANGE_STEP|FRAME_SEQ|SET)\b/i.test(l))
+          .slice(0, 6);
+        if (extracted.length > 0) {
+          proposedLines = extracted;
+        }
+        sourceEngine = 'ollama_local';
+        ollamaProbeDetail = `Respuesta recibida desde ${safeEndpoint} (${model}) y filtrada por invariantes SMT.`;
+      }
+    } catch {
+      // Fallback limpio y transparente a la aduana determinista local cuando Ollama :11434 no corre localmente
+    }
+
+    const galdrPackage = compileCinemaProjectToGaldr({
+      prompt,
+      lutId,
+      targetFps,
+      sourceEngine,
+      ollamaModel: sourceEngine === 'ollama_local' ? model : undefined,
+      externalHelixLines: proposedLines,
+    });
+    latestGaldrPackage = galdrPackage;
+
+    if (autoBroadcast) {
+      const mainRoom = getOrCreateRoom('helix-main');
+      broadcastRoom(mainRoom, {
+        type: 'ws:galdr_frame',
+        roomId: mainRoom.roomId,
+        galdr: galdrPackage,
+        serverTs: Date.now(),
+      });
+    }
+
+    res.json({
+      ok: galdrPackage.smtStatus === 'PROVEN_SAT',
+      sourceEngine,
+      ollamaEndpoint: safeEndpoint,
+      ollamaProbeDetail,
+      ollamaRawExcerpt,
+      galdr: galdrPackage,
+    });
+  });
+
+  app.get('/api/helix/galdr-latest', (_req, res) => {
+    const mainRoom = getOrCreateRoom('helix-main');
+    res.json({
+      galdr: latestGaldrPackage,
+      connectedScreens: Math.max(1, mainRoom.clients.size),
+      registeredScreens: Array.from(tvScreensRegistry.values()),
+    });
+  });
+
+  app.post('/api/helix/broadcast-galdr', (req, res) => {
+    const candidate = req.body?.galdr as GaldrSceneSequencePackage | undefined;
+    const roomId = typeof req.body?.roomId === 'string' ? req.body.roomId : 'helix-main';
+    if (!candidate || typeof candidate.prompt !== 'string' || candidate.schemaVersion !== 'galdr-1.0') {
+      res.status(400).json({ error: 'Paquete .galdr.json inválido.' });
+      return;
+    }
+    const smtCheck = verifyHelixScriptWithNativeSmt(
+      candidate.generation?.helixIrScript || '',
+      'TV_BROADCAST_GATE',
+    );
+    if (smtCheck.status !== 'SAT') {
+      res.status(422).json({ error: 'Emisión bloqueada: el script IR no supera SMT SAT.' });
+      return;
+    }
+
+    const serialized = JSON.stringify(candidate);
+    const byteSize = Buffer.byteLength(serialized, 'utf8');
+    if (byteSize > 51200) {
+      res.status(413).json({ error: `Payload .galdr.json (${byteSize} B) excede el límite de 50 KB.` });
+      return;
+    }
+
+    latestGaldrPackage = { ...candidate, payloadBytes: byteSize };
+    const room = getOrCreateRoom(roomId);
+    broadcastRoom(room, {
+      type: 'ws:galdr_frame',
+      roomId: room.roomId,
+      galdr: latestGaldrPackage,
+      payloadBytes: byteSize,
+      serverTs: Date.now(),
+    });
+
+    res.json({
+      ok: true,
+      roomId: room.roomId,
+      peerCount: room.clients.size,
+      payloadBytes: byteSize,
+      smtStatus: 'PROVEN_SAT',
+    });
+  });
+
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
@@ -804,6 +967,70 @@ async function startServer(): Promise<void> {
             peerCount: currentRoom.clients.size,
           });
           broadcastRoom(currentRoom, packet, clientId);
+          return;
+        }
+
+        if (type === 'ws:register_screen') {
+          const label = String(msg.label || 'Smart TV / Monitor').slice(0, 48);
+          tvScreensRegistry.set(clientId, {
+            screenId: clientId,
+            label,
+            connectedAt: new Date().toISOString(),
+          });
+          broadcastRoom(currentRoom, {
+            type: 'ws:screens_updated',
+            roomId: currentRoom.roomId,
+            screensCount: tvScreensRegistry.size,
+            peerCount: currentRoom.clients.size,
+          });
+          return;
+        }
+
+        if (type === 'ws:galdr_broadcast' && msg.galdr && typeof msg.galdr === 'object') {
+          const pkg = msg.galdr as GaldrSceneSequencePackage;
+          const irScript = String(pkg.generation?.helixIrScript || '');
+          const smtRes = verifyHelixScriptWithNativeSmt(irScript, 'WS_GALDR_GATE');
+          if (smtRes.status !== 'SAT') {
+            sendJson(ws, {
+              type: 'ws:error',
+              detail: 'Transmisión .galdr.json rechazada por SMT.',
+            });
+            return;
+          }
+          const bytes = Buffer.byteLength(JSON.stringify(pkg), 'utf8');
+          if (bytes <= 51200) {
+            latestGaldrPackage = { ...pkg, payloadBytes: bytes };
+            broadcastRoom(currentRoom, {
+              type: 'ws:galdr_frame',
+              roomId: currentRoom.roomId,
+              senderId: clientId,
+              galdr: latestGaldrPackage,
+              payloadBytes: bytes,
+              serverTs: Date.now(),
+            });
+          }
+          return;
+        }
+
+        if (type === 'ws:galdr_formant_pulse') {
+          broadcastRoom(
+            currentRoom,
+            {
+              type: 'ws:galdr_formant_pulse',
+              roomId: currentRoom.roomId,
+              senderId: clientId,
+              phoneme: String(msg.phoneme || '/o/').slice(0, 12),
+              prime: Number(msg.prime || 7),
+              jawOpen: Number(msg.jawOpen || 0.12),
+              lipRound: Number(msg.lipRound || 0.35),
+              browLift: Number(msg.browLift || 0.015),
+              f1Hz: Number(msg.f1Hz || 480),
+              f2Hz: Number(msg.f2Hz || 1200),
+              serverTs: Date.now(),
+            },
+            clientId,
+          );
+          return;
         }
       } catch {
         sendJson(ws, {
@@ -815,6 +1042,7 @@ async function startServer(): Promise<void> {
 
     const cleanup = () => {
       currentRoom.clients.delete(clientId);
+      tvScreensRegistry.delete(clientId);
       broadcastRoom(currentRoom, {
         type: 'ws:peers',
         roomId: currentRoom.roomId,

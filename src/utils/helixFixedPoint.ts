@@ -77,3 +77,57 @@ export function stepDeterministicQ16System(
     fnv1aDigestHex: `0x${(digest >>> 0).toString(16).padStart(8, '0')}`,
   };
 }
+
+export interface UnifiedOmegaQ16Result {
+  steps: number;
+  finalXQ16: number;
+  finalYQ16: number;
+  finalZQ16: number;
+  xFloat: number;
+  yFloat: number;
+  zFloat: number;
+  normSqFloat: number;
+  fnv1aDigestHex: string;
+}
+
+/**
+ * Integrador Q16.16 bit-exacto del Atractor Único Colapsado de las 23 Leyes (Ω_23 -> Ω_1):
+ * Acopla fuerza restauradora Noether (k=1.0), disipación Némesis/Kelvin-Voigt (0.9900),
+ * término multiplicador de Lagrange / conmutador BvN (0.125) y fase Kaluza-Klein Z.
+ * Idéntico bit-a-bit en TypeScript, C99, Rust, Go, Python y WebAssembly.
+ */
+export function stepUnifiedOmegaQ16(steps = 128): UnifiedOmegaQ16Result {
+  let x = Q16_ONE; // 65536 (1.0)
+  let y = 0;
+  let z = 32768; // 0.5 (fase Kaluza-Klein inicial)
+  let digest = 0x811c9dc5;
+
+  const safeSteps = Math.max(1, Math.min(4096, Math.trunc(steps)));
+  for (let i = 0; i < safeSteps; i++) {
+    const force = (-q16Mul(65536, x) + q16Mul(8192, z)) | 0;
+    const yNextRaw = (y + q16Mul(force, 1048)) | 0;
+    y = q16Mul(yNextRaw, 64880);
+    x = (x + q16Mul(y, 1048)) | 0;
+    z = (q16Mul(z, 65472) + q16Mul(1048, (x - y) | 0)) | 0;
+
+    digest = fnv1aUpdateInt32(digest, x);
+    digest = fnv1aUpdateInt32(digest, y);
+    digest = fnv1aUpdateInt32(digest, z);
+  }
+
+  const xf = x / Q16_ONE;
+  const yf = y / Q16_ONE;
+  const zf = z / Q16_ONE;
+  return {
+    steps: safeSteps,
+    finalXQ16: x | 0,
+    finalYQ16: y | 0,
+    finalZQ16: z | 0,
+    xFloat: Number(xf.toFixed(6)),
+    yFloat: Number(yf.toFixed(6)),
+    zFloat: Number(zf.toFixed(6)),
+    normSqFloat: Number((xf * xf + yf * yf + zf * zf).toFixed(6)),
+    fnv1aDigestHex: `0x${(digest >>> 0).toString(16).padStart(8, '0')}`,
+  };
+}
+

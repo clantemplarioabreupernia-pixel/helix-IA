@@ -113,6 +113,7 @@ export const HELIX_GO_OPCODE_DEFINITIONS: GoOpcodeDefinition[] = [
   { opcode: 'SDF_MORPH', goConst: 'OpSdfMorph', category: 'ESCENA_3D', glyphs: 'ᛜᛄ', description: 'Morfología continua SDF (condense/transition/dissolve) con Curl sin divergencia' },
   { opcode: 'ACT_CHOREO', goConst: 'OpActChoreo', category: 'ESCENA_3D', glyphs: 'ᛄᚱ', description: 'Coreografía temporal determinista verificada por SMT con det(F)>0' },
   { opcode: 'AGNT_NODE', goConst: 'OpAgntNode', category: 'PROCESOS', glyphs: 'ᛈᛣ', description: 'Nodo agente neuro-simbólico autónomo en arena Pauli-SoA 28 B con guarda SMT' },
+  { opcode: 'OMEGA_UNIFY', goConst: 'OpOmegaUnify', category: 'FISICA_CUANTICA', glyphs: 'ᛇᛥ', description: 'Gran unificación exhaustiva de las 23 leyes a 1 color, 1 reacción y 1 ley' },
 ];
 
 const OPCODE_TO_GO_CONST = new Map<string, GoOpcodeDefinition>(
@@ -211,6 +212,7 @@ export function generateStructuredGoScriptFile(
     ['ᚪᛖ', 'OpRecMp4'],
     ['ᛜᛄ', 'OpSdfMorph'],
     ['ᛄᚱ', 'OpActChoreo'],
+    ['ᛇᛥ', 'OpOmegaUnify'],
   ];
   for (const [g, c] of extraPhysicsGlyphs) {
     glyphLookupMap.set(g, c);
@@ -1508,6 +1510,18 @@ func (vm *HelixVM) Run(program []Instruction) error {
 \t\t\tvm.Vars[agntId+"_prime"] = agntPrime
 \t\t\tvm.Vars[agntId+"_hz"] = 250.0 + agntPrime*1.5
 \t\t\tvm.IOBuffer = append(vm.IOBuffer, fmt.Sprintf("AGNT_NODE:%s:P%.0f", agntId, agntPrime))
+
+\t\tcase OpOmegaUnify:
+\t\t\tstepsU := 128
+\t\t\tif len(inst.Args) >= 1 {
+\t\t\t\tif s, err := vm.resolveFloat(inst.Args[0]); err == nil && s >= 1 && s <= 4096 {
+\t\t\t\t\tstepsU = int(s)
+\t\t\t\t}
+\t\t\t}
+\t\t\tvm.Vars["OMEGA_STEPS"] = float64(stepsU)
+\t\t\tvm.Vars["OMEGA_LAWS_COLLAPSED"] = 1
+\t\t\tvm.StringVars["OMEGA_REACTION"] = "ATRACTOR_GEODESICO_AUTO_REGULADO"
+\t\t\tvm.IOBuffer = append(vm.IOBuffer, fmt.Sprintf("OMEGA_UNIFY:23->1:steps=%d", stepsU))
 
 \t\tcase OpExitOk, OpSysOk, OpHalt:
 \t\t\tvm.Halted = true

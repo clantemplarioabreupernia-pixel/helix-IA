@@ -55,6 +55,7 @@ export type CanonicalOpcode =
   | 'SOA_INIT'
   | 'LAGRANGE_STEP'
   | 'AGNT_NODE'
+  | 'OMEGA_UNIFY'
   | 'OMEGA_PULSE';
 
 export interface CanonicalActionNode {
@@ -90,6 +91,7 @@ export const CANONICAL_OPCODE_PRIME_P33: Readonly<Record<CanonicalOpcode, number
   WS_EMIT: 31,
   AGNT_NODE: 37,
   CHAIN_TX: 43,
+  OMEGA_UNIFY: 131,
   OMEGA_PULSE: 137,
 };
 
@@ -181,6 +183,10 @@ export function compileCanonicalAstToHelixScript(ast: CanonicalIntentAST): strin
       }
       case 'AGNT_NODE': {
         lines.push('AGNT_NODE ast_agent 37');
+        break;
+      }
+      case 'OMEGA_UNIFY': {
+        lines.push('OMEGA_UNIFY 128 omega_out');
         break;
       }
       case 'CHAIN_TX': {

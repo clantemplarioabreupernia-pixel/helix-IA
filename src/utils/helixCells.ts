@@ -802,6 +802,21 @@ export const DEFAULT_HELIX_CELLS: HelixCell[] = [
     },
   }),
   makeSignedCell({
+    id: 'omega_unify',
+    fileName: 'omega_unify.hlx',
+    glyphs: 'ᛇᛥ',
+    opcode: 'OMEGA_UNIFY',
+    description: 'Colapsa las 23 leyes HELIX mediante Lagrangiano+KvN+Categorías+Lagrange+Kaluza-Klein a 1 color, 1 reacción y 1 ley única.',
+    imports: { go: ['fmt'] },
+    decls: {},
+    codeBlocks: {
+      go: 'fmt.Println("[L{{LINE}}] {{GLYPHS}} OMEGA_UNIFY steps={{ARG0}} target={{ARG1}}")',
+      glsl: 'accum += {{COLOR_VEC3}} * 0.08;',
+      js: 'hlxState.trace.push("L{{LINE}} OMEGA_UNIFY steps={{ARG0}}");',
+      html: '<li data-cell="omega_unify.hlx" style="border-left:4px solid {{COLOR_HEX}}"><strong>{{GLYPHS}} OMEGA_UNIFY</strong><span>23→1 Ley Única</span></li>',
+    },
+  }),
+  makeSignedCell({
     id: 'exit_ok',
     fileName: 'exit_ok.hlx',
     glyphs: 'ᚳᛏ',

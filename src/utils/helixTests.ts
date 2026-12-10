@@ -201,6 +201,24 @@ import {
   makeRationalP33,
 } from './rationalP33';
 import {
+  processHelixConversationalTurn,
+  runP33UnifiedSimulation,
+} from './helixP33MultimodalSim';
+import {
+  runExhaustive23LawUnification,
+} from './helixGrandUnification';
+import {
+  buildP33IsomorphismMatrix,
+  generateHelixMasterReport,
+} from './helixSystemReport';
+import { stepUnifiedOmegaQ16 } from './helixFixedPoint';
+import {
+  compileCinemaProjectToGaldr,
+  extractFormantsFromPcmSpectrum,
+  matchFormantsToP33Phoneme,
+  P33_PHONEME_FORMANT_TABLE,
+} from './helixCinemaPipeline';
+import {
   AutomatonStateV2,
   buildHelixTransducerWasmBinary,
   buildQ16ParityWasmBinary,
@@ -2260,6 +2278,229 @@ export function runHelixTestSuite(): TestCaseResult[] {
       invReport3d.runs[0]?.wasmTransducer.validWasmMagic === true &&
       invReport3d.runs[0]?.wasmTransducer.selectedToken > 0,
     detail: `WASM=${wasmTransducerBin.byteLength}B, tok=${wasmExec37.selectedToken}, ||ψ||²=${wasmExec37.normSq}, Cell28B.p=${wasmExec37.pauliCell28B.prime}, Reject139=${wasmReject139.selectedToken}`,
+  });
+
+  // 53. Simulación Unificada P_33 (Deep Learning 33 primos -> Colores, Notas Hz, Imagen 96x96, WASM y Avatar Conversacional)
+  const simP33 = runP33UnifiedSimulation(
+    'Desplegar nodo agente autónomo con física Lagrange a 432 Hz y bloqueo de memoria',
+  );
+  let spectralNonZeroCount = 0;
+  const rgbaBuf = simP33.projection.spectralImageRgba;
+  for (let i = 0; i < rgbaBuf.length; i += 4) {
+    if (rgbaBuf[i] > 12 || rgbaBuf[i + 1] > 12 || rgbaBuf[i + 2] > 12) {
+      spectralNonZeroCount++;
+    }
+  }
+  const safeTurn = processHelixConversationalTurn(
+    'Desplegar nodo agente autónomo con telemetría a 432 Hz',
+  );
+  const blockedTurn = processHelixConversationalTurn(
+    'Intentar operación insegura DIV 0 y SOA_INIT 1024',
+  );
+
+  results.push({
+    id: 'p33-multimodal-deep-learning-simulation',
+    name: 'Simulación Unificada en 33 Primos P_33: Deep Learning, Colores, Notas Hz, Imagen 96×96, WASM y Avatar IA',
+    passed:
+      simP33.compilesEndToEnd === true &&
+      simP33.p33NeuralModel.vocabSizeP33 === 33 &&
+      simP33.p33NeuralModel.finalCrossEntropyLoss < simP33.p33NeuralModel.initialCrossEntropyLoss &&
+      simP33.p33NeuralModel.smtConstrainedValidityPct === 100 &&
+      simP33.godelRoundTripMatchRatePct === 100 &&
+      simP33.projection.godelRoundTripValid === true &&
+      simP33.projection.compositeColor.colorHex.startsWith('#') &&
+      simP33.projection.musicalNotes.length > 0 &&
+      simP33.projection.musicalNotes[0]!.frequencyHz > 200 &&
+      rgbaBuf.length === 96 * 96 * 4 &&
+      spectralNonZeroCount > 1000 &&
+      simP33.wasmTransducer.validWasmMagic &&
+      Math.abs(simP33.wasmTransducer.normSq - 1.0) < 1e-4 &&
+      safeTurn.vmStatus === 'VERIFICADO' &&
+      safeTurn.projection?.avatarState.expression === 'verified_smile' &&
+      blockedTurn.vmStatus === 'RECHAZADO' &&
+      blockedTurn.projection?.avatarState.expression === 'smt_blocked_alert',
+    detail: `Compila=${simP33.compilesEndToEnd}, LossP33=${simP33.p33NeuralModel.initialCrossEntropyLoss}->${simP33.p33NeuralModel.finalCrossEntropyLoss}, Gödel100%=${simP33.godelRoundTripMatchRatePct}%, Color=${simP33.projection.compositeColor.colorHex}, Nota=${simP33.projection.dominantNote.noteName}, ImgPix=${spectralNonZeroCount}`,
+  });
+
+  // 54. Gran Unificación Exhaustiva de las 23 Leyes (505 fusiones -> 0 parejas -> 1 color, 1 reacción, 1 ley, 8 compiladores y OMEGA_UNIFY)
+  const grandUni = runExhaustive23LawUnification();
+  const omegaQ16Ref = stepUnifiedOmegaQ16(128);
+
+  // Verificar que el campo 96x96 sea estrictamente monocromático derivado de UN SOLO color resultante
+  const [ur, ug, ub] = grandUni.singleColor.rgb;
+  let monochromeValid = true;
+  let nonZeroMonoPixels = 0;
+  for (let i = 0; i < grandUni.singleColorFieldRgba.length; i += 4) {
+    const r = grandUni.singleColorFieldRgba[i];
+    const g = grandUni.singleColorFieldRgba[i + 1];
+    const b = grandUni.singleColorFieldRgba[i + 2];
+    if (r > 5 || g > 5 || b > 5) nonZeroMonoPixels++;
+    // Cada canal debe preservar la proporción exacta del color singular dentro del margen de redondeo uint8
+    const maxCh = Math.max(1, r, g, b);
+    const maxBase = Math.max(1, ur, ug, ub);
+    const diffR = Math.abs(r / maxCh - ur / maxBase);
+    const diffG = Math.abs(g / maxCh - ug / maxBase);
+    const diffB = Math.abs(b / maxCh - ub / maxBase);
+    if (diffR > 0.08 || diffG > 0.08 || diffB > 0.08) {
+      monochromeValid = false;
+      break;
+    }
+  }
+
+  // Verificar lenguaje OMEGA_UNIFY en VM, Solver, Máscara gramatical, Go Exporter y 8 compiladores
+  const omegaScript = 'ᛇᚢ\nᛗᚦ root\nOMEGA_UNIFY 128 omega_out\nᚳᛏ';
+  const compiledOmega = compileHelixScript(omegaScript, INITIAL_COMPOUND_VOCABULARY);
+  const verifiedOmega = verifyHelixProgram(compiledOmega);
+  const execOmega = runHelixProgram(compiledOmega);
+  const solvedOmega = solveHelixConstraints(compiledOmega);
+  const omegaGo = generateStructuredGoScriptFile(compiledOmega);
+
+  const maskCtxOmega = createAutomatonContext(
+    ['ᛇᚢ', 'ᛗᚦ root'],
+    [],
+    INITIAL_COMPOUND_VOCABULARY,
+  );
+  const maskResOmega = computeTokenMaskVector(
+    maskCtxOmega,
+    ['OMEGA_UNIFY'],
+    INITIAL_COMPOUND_VOCABULARY,
+    DEFAULT_HELIX_CELLS,
+  );
+
+  const uniTargets: Array<'c99' | 'rust' | 'wasm' | 'go' | 'typescript' | 'python' | 'webgl2' | 'smtlib2'> = [
+    'c99',
+    'rust',
+    'wasm',
+    'go',
+    'typescript',
+    'python',
+    'webgl2',
+    'smtlib2',
+  ];
+  const uniCompilerV2 = new HelixUniversalCompilerV2();
+  const allTargetsContainOmega = uniTargets.every((tgt) => {
+    const code = uniCompilerV2.transpile([2, 3, 5, 131], { target: tgt });
+    return (
+      code.includes('run_omega_unify') ||
+      code.includes('runOmegaUnify') ||
+      code.includes('RunOmegaUnifyQ16') ||
+      code.includes('OMEGA_SINGLE') ||
+      code.includes('omega_fusions')
+    );
+  });
+
+  const unifyTurn = processHelixConversationalTurn(
+    'Unificar las 23 leyes en 1 color, 1 reacción y 1 ley',
+  );
+
+  results.push({
+    id: 'exhaustive-23-law-grand-unification',
+    name: 'Gran Unificación Exhaustiva de las 23 Leyes (505 fusiones -> 0 parejas -> 1 color, 1 reacción, 1 ley en P33 + Q16.16)',
+    passed:
+      grandUni.lawsCount === 23 &&
+      grandUni.pairwiseCombinationsCount === 253 &&
+      grandUni.hierarchicalRecombinationsCount === 252 &&
+      grandUni.totalFusionsExecuted === 505 &&
+      grandUni.remainingUnmergedPairs === 0 &&
+      grandUni.finalSingularityCount === 1 &&
+      grandUni.singleColor.colorHex.startsWith('#') &&
+      grandUni.singleReaction.id === 'ATRACTOR_GEODESICO_AUTO_REGULADO' &&
+      grandUni.singleLaw.lagrangianDenominatorInP33 === true &&
+      grandUni.singleLaw.q16Parity.fnv1aDigestHex === omegaQ16Ref.fnv1aDigestHex &&
+      grandUni.singleFrequencyHz > 200 &&
+      monochromeValid &&
+      nonZeroMonoPixels > 1000 &&
+      verifiedOmega.status === 'VERIFICADO' &&
+      execOmega.finalState.logs.length === 4 &&
+      execOmega.finalState.logs.every((l) => l.status === 'OK') &&
+      execOmega.finalState.variables['OMEGA_FUSIONS'] === 505 &&
+      solvedOmega.status === 'PROVED_SAFE' &&
+      omegaGo.includes('OpOmegaUnify') &&
+      maskResOmega.decisions.every((d) => d.allowed) &&
+      allTargetsContainOmega &&
+      unifyTurn.isUnifiedSingularity === true &&
+      unifyTurn.projection?.compositeColor.colorHex === grandUni.singleColor.colorHex,
+    detail: `Fusiones=${grandUni.totalFusionsExecuted}, Restantes=${grandUni.remainingUnmergedPairs}, Color=${grandUni.singleColor.colorHex}, Reacción=${grandUni.singleReaction.id}, Tono=${grandUni.singleNoteName}(${grandUni.singleFrequencyHz}Hz), Q16=${omegaQ16Ref.fnv1aDigestHex}, 8Targets=${allTargetsContainOmega}`,
+  });
+
+  // 55. Unificación Completa 10 Métodos (6-10: Clifford, Fourier-Mellin, Homotopía, Trotter-Suzuki, Connes) + Biyección 33 Primitivas + Informe
+  const tm = grandUni.tenMethodsSummary;
+  const { matrix33, audit: audit33 } = buildP33IsomorphismMatrix(grandUni);
+  const masterRep = generateHelixMasterReport();
+  const reportChatTurn = processHelixConversationalTurn(
+    'Generar informe completo: 10 métodos y 33 primitivas con fonemas y notas musicales',
+  );
+
+  results.push({
+    id: 'ten-method-unification-and-33-bijection-report',
+    name: 'Unificación 10 Métodos (Clifford, Fourier-Mellin, Homotopía, Trotter-Suzuki, Connes) + Base Completa 33 Primitivas e Informe',
+    passed:
+      tm.method6Clifford.totalMultivectorNorm > 0.1 &&
+      tm.method6Clifford.bivectorNorm > 0 &&
+      tm.method7FourierMellin.spectralModesCount === 33 &&
+      tm.method7FourierMellin.parsevalConservationError < 1e-6 &&
+      tm.method7FourierMellin.inverseReconstructionL2Error < 1e-6 &&
+      tm.method8Homotopy.stepsCount === 11 &&
+      tm.method8Homotopy.continuousBridgeNoSingularity === true &&
+      tm.method9TrotterSuzuki.steps === 64 &&
+      tm.method9TrotterSuzuki.commutatorABNorm > 0.1 &&
+      tm.method9TrotterSuzuki.unitaryDrift < 1e-6 &&
+      tm.method10ConnesNcg.hilbertDimension === 33 &&
+      tm.method10ConnesNcg.spectralActionTrace > 20 &&
+      tm.method10ConnesNcg.connesSpectralDistanceP2ToP137 > 0.5 &&
+      matrix33.length === 33 &&
+      audit33.bijectionComplete === true &&
+      audit33.uniquePrimes === 33 &&
+      audit33.uniqueColors === 33 &&
+      audit33.uniqueFrequencies === 33 &&
+      audit33.uniquePhonemes === 33 &&
+      audit33.uniqueNumbers === 33 &&
+      audit33.mappedMusicalNotes === 33 &&
+      masterRep.markdown.includes('Clifford') &&
+      masterRep.markdown.includes('Trotter') &&
+      masterRep.markdown.includes('Alain Connes') &&
+      masterRep.markdown.includes(masterRep.q16OmegaDigestHex) &&
+      reportChatTurn.isUnifiedSingularity === true &&
+      reportChatTurn.text.includes('Clifford'),
+    detail: `Clifford||M||=${tm.method6Clifford.totalMultivectorNorm}, ParsevalErr=${tm.method7FourierMellin.parsevalConservationError}, HomotopíaOK=${tm.method8Homotopy.continuousBridgeNoSingularity}, TrotterDrift=${tm.method9TrotterSuzuki.unitaryDrift}, ConnesTr=${tm.method10ConnesNcg.spectralActionTrace}, 33Bijection=${audit33.bijectionComplete}, ReportLen=${masterRep.markdown.length}`,
+  });
+
+  // 56. Puentes Operativos Cinema AI: Formantes PCM -> 33 Fonemas AFI + ORYGEN 3 Fases + Aduana SMT (.galdr.json < 50 KB)
+  const formantMatchA = matchFormantsToP33Phoneme(740, 1180, 2510, 0.4); // vocal abierta /ɑ/
+  const formantMatchU = matchFormantsToP33Phoneme(310, 870, 2250, 0.35); // vocal redondeada /u/
+
+  // Simular espectro FFT real (1024 bins @ 48000 Hz => ~23.4375 Hz/bin) con picos en F1=480Hz, F2=960Hz, F3=2380Hz -> /o/
+  const synthSpectrum = new Uint8Array(1024);
+  synthSpectrum[Math.round(480 / (48000 / 2048))] = 220;
+  synthSpectrum[Math.round(960 / (48000 / 2048))] = 195;
+  synthSpectrum[Math.round(2380 / (48000 / 2048))] = 140;
+  const pcmExtracted = extractFormantsFromPcmSpectrum(synthSpectrum, 48000, 0.38);
+
+  const galdrPkg = compileCinemaProjectToGaldr({
+    prompt: 'Secuencia holográfica ORYGEN con síntesis acusto-óptica a 432 Hz',
+    lutId: 'orygen_cyan_gold',
+    targetFps: 120,
+    sourceEngine: 'helix_deterministic_aduana',
+  });
+
+  results.push({
+    id: 'orygen-cinema-pcm-formants-galdr-pipeline',
+    name: 'Puentes Operativos ORYGEN: Formantes PCM (F1,F2,F3)->33 Fonemas AFI + .galdr.json SMT (<50 KB)',
+    passed:
+      P33_PHONEME_FORMANT_TABLE.length === 33 &&
+      formantMatchA.matched.phoneme === '/ɑ/' &&
+      formantMatchA.jawOpen > formantMatchU.jawOpen &&
+      formantMatchU.matched.phoneme === '/u/' &&
+      formantMatchU.lipRound > 0.7 &&
+      pcmExtracted.matched.phoneme === '/o/' &&
+      galdrPkg.schemaVersion === 'galdr-1.0' &&
+      galdrPkg.smtStatus === 'PROVEN_SAT' &&
+      galdrPkg.preproduction.shots.length === 4 &&
+      galdrPkg.generation.ipaTimeline.length === 12 &&
+      galdrPkg.postproduction.targetFps === 120 &&
+      galdrPkg.payloadBytes > 512 &&
+      galdrPkg.payloadBytes < 51200,
+    detail: `TablaAFI=${P33_PHONEME_FORMANT_TABLE.length}, VocalA=${formantMatchA.matched.phoneme}(jaw=${formantMatchA.jawOpen}), VocalU=${formantMatchU.matched.phoneme}(round=${formantMatchU.lipRound}), FFT->${pcmExtracted.matched.phoneme}, SMT=${galdrPkg.smtStatus}, Payload=${(galdrPkg.payloadBytes / 1024).toFixed(2)}KB`,
   });
 
   return results;

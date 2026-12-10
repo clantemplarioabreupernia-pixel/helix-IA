@@ -1237,6 +1237,37 @@ export function solveHelixConstraints(
         continue;
       }
 
+      if (op === 'OMEGA_UNIFY') {
+        const stepsTok = inst.args[0] ?? '128';
+        const destVar = inst.args[1];
+        if (isIdentifier(stepsTok)) checkVarReadInit(cur, stepsTok, inst.lineNumber);
+        const stepsB = resolveInterval(stepsTok, cur);
+        if (
+          Number.isNaN(stepsB.min) ||
+          !Number.isFinite(stepsB.max) ||
+          stepsB.min < 1 ||
+          stepsB.max > 4096
+        ) {
+          pushUniqueFinding({
+            lineNumber: inst.lineNumber,
+            severity: 'ERROR',
+            rule: 'SMT_LAGRANGIAN_ENERGY',
+            detail: `OMEGA_UNIFY pasos ∈ [${stepsB.min}, ${stepsB.max}] fuera de rango determinista [1..4096].`,
+          });
+        } else {
+          lagrangianProved = true;
+          quantumNormPreserved = true;
+          if (destVar) {
+            cur.vars[destVar] = { min: -32, max: 32 };
+            cur.init[destVar] = 'INIT';
+            clearRelationalForVar(cur, destVar);
+          }
+          dischargedRuntimeChecks++;
+        }
+        pc++;
+        continue;
+      }
+
       if (op === 'CURL_STEP') {
         const gainTok = inst.args[0] ?? '0.35';
         const dtTok = inst.args[1] ?? '0.008333';

@@ -366,7 +366,7 @@ export class HelixMultilingualTransducer {
     if (override) return override;
 
     if (
-      /fluido|fluid|flüssig|strömung|fisica|physics|physik|lagrange/.test(norm) ||
+      /fluido|fluid|flüssig|strömung|fisica|physics|physik|lagrange|unificar|unify|23 leyes|gran unificacion|colapsar|omega_unify/.test(norm) ||
       /流体|物理|拉格朗日|流体力学/.test(raw)
     ) {
       return 'PHYSICS_FLUIDS';
@@ -491,6 +491,9 @@ export class HelixMultilingualTransducer {
       case 'PHYSICS_FLUIDS':
         actions.push(mk('SOA_INIT', { cells: 16 }));
         actions.push(mk('LAGRANGE_STEP', { dtMs: 16 }));
+        if (/unificar|unify|23 leyes|gran unificacion|colapsar|una sola ley|omega_unify/.test(norm)) {
+          actions.push(mk('OMEGA_UNIFY', { steps: 128 }));
+        }
         break;
       case 'AGENT_RUNTIME':
         actions.push(mk('SOA_INIT', { cells: 8 }));

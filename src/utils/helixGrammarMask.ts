@@ -142,6 +142,7 @@ const RESERVED_HEAD_OPCODES = new Set([
   'SDF_MORPH',
   'ACT_CHOREO',
   'AGNT_NODE',
+  'OMEGA_UNIFY',
 ]);
 
 const RELATIONAL_OPS = new Set(['==', '!=', '>', '<', '>=', '<=']);
@@ -197,6 +198,7 @@ function normalizeHeadOpcode(
   if (head === 'ᛜᛄ') return 'SDF_MORPH';
   if (head === 'ᛄᚱ') return 'ACT_CHOREO';
   if (head === 'ᛈᛣ') return 'AGNT_NODE';
+  if (head === 'ᛇᛥ') return 'OMEGA_UNIFY';
   return upper;
 }
 
@@ -394,6 +396,11 @@ function computeNextPhase(
       if (argCount === 1) return 'ARG_P33_PRIME';
       return 'LINE_END_ONLY';
 
+    case 'OMEGA_UNIFY':
+      if (argCount === 0) return 'ARG_VALUE_OR_VAR';
+      if (argCount === 1) return 'ARG_IDENTIFIER';
+      return 'LINE_END_ONLY';
+
     case 'FRAME_SEQ':
     case 'MERKLE_SEAL':
       if (argCount === 0) return 'ARG_IDENTIFIER';
@@ -534,8 +541,11 @@ export function createAutomatonContext(
       declaredVars[inst.args[3]] = { min: 0, max: 1 };
     } else if ((op === 'HOLO_VEC' || op === 'LIDAR_SCAN') && inst.args[4] && !declaredVars[inst.args[4]]) {
       declaredVars[inst.args[4]] = { min: 0, max: 256 };
-    } else if (op === 'LAGRANGE_STEP' && inst.args[3] && !declaredVars[inst.args[3]]) {
-      declaredVars[inst.args[3]] = { min: -32, max: 32 };
+    } else if ((op === 'LAGRANGE_STEP' || op === 'OMEGA_UNIFY') && (op === 'OMEGA_UNIFY' ? inst.args[1] : inst.args[3])) {
+      const targetVar = op === 'OMEGA_UNIFY' ? inst.args[1] : inst.args[3];
+      if (targetVar && !declaredVars[targetVar]) {
+        declaredVars[targetVar] = { min: -32, max: 32 };
+      }
     } else if (op === 'MESH_NODE' && inst.args[0] && !meshNodes.includes(inst.args[0])) {
       meshNodes.push(inst.args[0]);
     }
@@ -678,6 +688,7 @@ export function evaluateTokenAgainstAutomaton(
       'SDF_MORPH',
       'ACT_CHOREO',
       'AGNT_NODE',
+      'OMEGA_UNIFY',
     ]);
     if (needsBoot.has(normOp) && !state.kernelBooted) {
       return {
@@ -867,6 +878,7 @@ export function evaluateTokenAgainstAutomaton(
         (headOp === 'REC_MP4' && state.currentLineTokens.length >= 2) ||
         (headOp === 'SDF_MORPH' && state.currentLineTokens.length >= 3) ||
         (headOp === 'ACT_CHOREO' && state.currentLineTokens.length >= 3) ||
+        (headOp === 'OMEGA_UNIFY' && state.currentLineTokens.length >= 2) ||
         (headOp === 'CALL' &&
           state.currentLineTokens.length >= 2 &&
           !state.currentLineTokens.includes('->') &&

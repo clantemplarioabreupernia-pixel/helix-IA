@@ -12,7 +12,10 @@
  *  - Autómata gramatical con caché de máscaras precomputadas (estilo XGrammar/Outlines, 0 allocs/token)
  *  - Solver SMT estático + muestreo Softmax restringido
  *  - Motor Q16.16 bit-exacto (0x5af557af) con binario WebAssembly 1.0 vivo + emisores en los 8 destinos
+ *  - Gran Unificación 23->1 (OMEGA_UNIFY): un solo color, una sola reacción, una sola ley en todos los compiladores
  */
+
+import { runExhaustive23LawUnification } from './helixGrandUnification';
 
 // ---------------------------------------------------------------------------
 // 1. Subanillo Primo P_33 y Validador de Gödel
@@ -1041,7 +1044,9 @@ export class HelixUniversalCompilerV2 {
 
   private emitC99(primes: number[]): string {
     const arrayData = primes.length > 0 ? primes.join(', ') : '2';
-    return `/* HELIX C99 Zero-GC Executable Target + Bit-Exact Q16.16 Parity (0x5af557af) */
+    const uni = runExhaustive23LawUnification();
+    const [r, g, b] = uni.singleColor.rgb;
+    return `/* HELIX C99 Zero-GC Target + Bit-Exact Q16.16 Parity (0x5af557af) + Ω_1 Unification (${uni.singleColor.colorHex}) */
 #include <stdio.h>
 #include <stdint.h>
 
@@ -1069,6 +1074,25 @@ static inline uint32_t fnv1a_int32(uint32_t h, int32_t v) {
 
 static const int32_t P33_SEQUENCE[] = { ${arrayData} };
 static const size_t P33_COUNT = ${Math.max(1, primes.length)};
+static const uint8_t OMEGA_SINGLE_RGB[3] = { ${r}, ${g}, ${b} }; /* ${uni.singleColor.colorHex} */
+
+static uint32_t run_omega_unify_q16(int steps, int32_t* out_x, int32_t* out_y, int32_t* out_z) {
+    int32_t x = 65536, y = 0, z = 32768;
+    uint32_t digest = 0x811c9dc5u;
+    for (int i = 0; i < steps; i++) {
+        int32_t force = -q16_mul(65536, x) + q16_mul(8192, z);
+        y = q16_mul(y + q16_mul(force, 1048), 64880);
+        x = x + q16_mul(y, 1048);
+        z = q16_mul(z, 65472) + q16_mul(1048, x - y);
+        digest = fnv1a_int32(digest, x);
+        digest = fnv1a_int32(digest, y);
+        digest = fnv1a_int32(digest, z);
+    }
+    if (out_x) *out_x = x;
+    if (out_y) *out_y = y;
+    if (out_z) *out_z = z;
+    return digest;
+}
 
 int main(void) {
     int32_t pos = 65536, vel = 0;
@@ -1081,14 +1105,19 @@ int main(void) {
         digest = fnv1a_int32(digest, pos);
         digest = fnv1a_int32(digest, vel);
     }
-    printf("P33_COUNT=%zu Q16_POS=%d Q16_VEL=%d FNV1A=0x%08x\\n", P33_COUNT, pos, vel, digest);
+    int32_t ox = 0, oy = 0, oz = 0;
+    uint32_t odigest = run_omega_unify_q16(128, &ox, &oy, &oz);
+    printf("P33_COUNT=%zu Q16_POS=%d Q16_VEL=%d FNV1A=0x%08x OMEGA_RGB=(%u,%u,%u) OMEGA_Q16=(%d,%d,%d) OMEGA_FNV1A=0x%08x\\n",
+           P33_COUNT, pos, vel, digest, OMEGA_SINGLE_RGB[0], OMEGA_SINGLE_RGB[1], OMEGA_SINGLE_RGB[2], ox, oy, oz, odigest);
     return 0;
 }`;
   }
 
   private emitRust(primes: number[]): string {
     const arrayData = primes.join(', ');
-    return `// HELIX Rust Safe No-STD Target + Bit-Exact Q16.16 Parity (0x5af557af)
+    const uni = runExhaustive23LawUnification();
+    const [r, g, b] = uni.singleColor.rgb;
+    return `// HELIX Rust Safe No-STD Target + Bit-Exact Q16.16 Parity + Ω_1 Unification (${uni.singleColor.colorHex})
 #![no_std]
 
 #[repr(C, packed)]
@@ -1102,6 +1131,7 @@ pub struct HelixPauliCell {
 }
 
 pub static P33_SEQUENCE: &[i32] = &[${arrayData}];
+pub const OMEGA_SINGLE_RGB: [u8; 3] = [${r}, ${g}, ${b}]; // ${uni.singleColor.colorHex} · ${uni.singleReaction.id}
 
 #[inline]
 pub fn q16_mul(a: i32, b: i32) -> i32 {
@@ -1135,13 +1165,32 @@ pub fn run_q16_parity(steps: i32) -> (i32, i32, u32) {
         i += 1;
     }
     (pos, vel, digest)
+}
+
+pub fn run_omega_unify_q16(steps: i32) -> (i32, i32, i32, u32) {
+    let (mut x, mut y, mut z): (i32, i32, i32) = (65536, 0, 32768);
+    let mut digest: u32 = 0x811c_9dc5;
+    let mut i = 0;
+    while i < steps {
+        let force = (-q16_mul(65536, x)).wrapping_add(q16_mul(8192, z));
+        y = q16_mul(y.wrapping_add(q16_mul(force, 1048)), 64880);
+        x = x.wrapping_add(q16_mul(y, 1048));
+        z = q16_mul(z, 65472).wrapping_add(q16_mul(1048, x.wrapping_sub(y)));
+        digest = fnv1a_int32(digest, x);
+        digest = fnv1a_int32(digest, y);
+        digest = fnv1a_int32(digest, z);
+        i += 1;
+    }
+    (x, y, z, digest)
 }`;
   }
 
   private emitWasmWAT(primes: number[]): string {
     const firstPrime = primes[0] ?? 2;
+    const uni = runExhaustive23LawUnification();
+    const omegaFreqRound = Math.round(uni.singleFrequencyHz * 100);
     return `(module
-  ;; HELIX WebAssembly 1.0 Bit-Exact Q16.16 Parity (0x5af557af @ 256 steps)
+  ;; HELIX WebAssembly 1.0 Bit-Exact Q16.16 Parity + Ω_1 Unification (${uni.singleColor.colorHex} @ ${uni.singleFrequencyHz} Hz)
   (global $g_pos (mut i32) (i32.const 0))
   (global $g_vel (mut i32) (i32.const 0))
 
@@ -1177,18 +1226,45 @@ pub fn run_q16_parity(steps: i32) -> (i32, i32, u32) {
     (global.set $g_vel (local.get $vel))
     (local.get $digest))
 
+  (func (export "run_omega_unify_q16") (param $steps i32) (result i32)
+    (local $x i32) (local $y i32) (local $z i32) (local $digest i32) (local $i i32) (local $force i32)
+    (local.set $x (i32.const 65536))
+    (local.set $y (i32.const 0))
+    (local.set $z (i32.const 32768))
+    (local.set $digest (i32.const -2128831035))
+    (local.set $i (i32.const 0))
+    (block $odone
+      (loop $ostep
+        (br_if $odone (i32.ge_s (local.get $i) (local.get $steps)))
+        (local.set $force (i32.add (i32.sub (i32.const 0) (call $q16_mul (i32.const 65536) (local.get $x))) (call $q16_mul (i32.const 8192) (local.get $z))))
+        (local.set $y (call $q16_mul (i32.add (local.get $y) (call $q16_mul (local.get $force) (i32.const 1048))) (i32.const 64880)))
+        (local.set $x (i32.add (local.get $x) (call $q16_mul (local.get $y) (i32.const 1048))))
+        (local.set $z (i32.add (call $q16_mul (local.get $z) (i32.const 65472)) (call $q16_mul (i32.const 1048) (i32.sub (local.get $x) (local.get $y)))))
+        (local.set $digest (call $fnv1a_update (local.get $digest) (local.get $x)))
+        (local.set $digest (call $fnv1a_update (local.get $digest) (local.get $y)))
+        (local.set $digest (call $fnv1a_update (local.get $digest) (local.get $z)))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $ostep)))
+    (local.get $digest))
+
+  (func (export "omega_freq_centihz") (result i32) (i32.const ${omegaFreqRound}))
   (func (export "first_p33") (result i32) (i32.const ${firstPrime}))
 )`;
   }
 
   private emitGo(primes: number[]): string {
     const arrayData = primes.join(', ');
-    return `// HELIX Go High-Throughput Zero-Alloc Target + Bit-Exact Q16.16 Parity (0x5af557af)
+    const uni = runExhaustive23LawUnification();
+    const [r, g, b] = uni.singleColor.rgb;
+    return `// HELIX Go High-Throughput Zero-Alloc Target + Bit-Exact Q16.16 + Ω_1 Unification (${uni.singleColor.colorHex})
 package main
 
 import "fmt"
 
 var P33Sequence = []int32{${arrayData}}
+var OmegaSingleColorHex = ${JSON.stringify(uni.singleColor.colorHex)}
+var OmegaSingleReaction = ${JSON.stringify(uni.singleReaction.id)}
+var OmegaSingleRGB = [3]uint8{${r}, ${g}, ${b}}
 
 func q16Mul(a, b int32) int32 {
 	return int32((int64(a) * int64(b)) >> 16)
@@ -1216,15 +1292,39 @@ func RunQ16Parity(steps int) (int32, int32, uint32) {
 	return pos, vel, digest
 }
 
+func RunOmegaUnifyQ16(steps int) (int32, int32, int32, uint32) {
+	x, y, z := int32(65536), int32(0), int32(32768)
+	digest := uint32(0x811c9dc5)
+	for i := 0; i < steps; i++ {
+		force := -q16Mul(65536, x) + q16Mul(8192, z)
+		y = q16Mul(y+q16Mul(force, 1048), 64880)
+		x = x + q16Mul(y, 1048)
+		z = q16Mul(z, 65472) + q16Mul(1048, x-y)
+		digest = fnv1aInt32(digest, x)
+		digest = fnv1aInt32(digest, y)
+		digest = fnv1aInt32(digest, z)
+	}
+	return x, y, z, digest
+}
+
 func main() {
 	pos, vel, digest := RunQ16Parity(256)
-	fmt.Printf("P33=%d Q16_POS=%d Q16_VEL=%d FNV1A=0x%08x\\n", len(P33Sequence), pos, vel, digest)
+	ox, oy, oz, od := RunOmegaUnifyQ16(128)
+	fmt.Printf("P33=%d Q16_POS=%d Q16_VEL=%d FNV1A=0x%08x OMEGA=%s(%s) OMEGA_Q16=(%d,%d,%d):0x%08x\\n",
+		len(P33Sequence), pos, vel, digest, OmegaSingleColorHex, OmegaSingleReaction, ox, oy, oz, od)
 }`;
   }
 
   private emitTypeScript(primes: number[]): string {
-    return `// HELIX TypeScript ESM Target + Bit-Exact Q16.16 Parity (0x5af557af)
+    const uni = runExhaustive23LawUnification();
+    return `// HELIX TypeScript ESM Target + Bit-Exact Q16.16 Parity + Ω_1 Unification (${uni.singleColor.colorHex})
 export const P33_SEQUENCE = Uint32Array.from([${primes.join(', ')}]);
+export const OMEGA_UNIFIED = {
+  colorHex: ${JSON.stringify(uni.singleColor.colorHex)},
+  reaction: ${JSON.stringify(uni.singleReaction.id)},
+  lagrangianExact: ${JSON.stringify(uni.singleLaw.lagrangianExactFraction)},
+  frequencyHz: ${uni.singleFrequencyHz},
+} as const;
 
 export const q16Mul = (a: number, b: number): number =>
   Number(BigInt.asIntN(32, (BigInt(a | 0) * BigInt(b | 0)) >> 16n));
@@ -1242,12 +1342,33 @@ export function runQ16Parity(steps = 256) {
     }
   }
   return { pos, vel, digestHex: \`0x\${(digest >>> 0).toString(16).padStart(8, '0')}\` };
+}
+
+export function runOmegaUnifyQ16(steps = 128) {
+  let x = 65536, y = 0, z = 32768, digest = 0x811c9dc5;
+  for (let i = 0; i < steps; i++) {
+    const force = (-q16Mul(65536, x) + q16Mul(8192, z)) | 0;
+    y = q16Mul((y + q16Mul(force, 1048)) | 0, 64880);
+    x = (x + q16Mul(y, 1048)) | 0;
+    z = (q16Mul(z, 65472) + q16Mul(1048, (x - y) | 0)) | 0;
+    for (const v of [x, y, z]) {
+      for (let b = 0; b < 4; b++) {
+        digest = Math.imul((digest ^ ((v >>> (b * 8)) & 0xff)) >>> 0, 0x01000193) >>> 0;
+      }
+    }
+  }
+  return { x, y, z, digestHex: \`0x\${(digest >>> 0).toString(16).padStart(8, '0')}\` };
 }`;
   }
 
   private emitPython(primes: number[]): string {
-    return `# HELIX Python P33 Target + Bit-Exact Q16.16 Parity (0x5af557af)
+    const uni = runExhaustive23LawUnification();
+    const [r, g, b] = uni.singleColor.rgb;
+    return `# HELIX Python P33 Target + Bit-Exact Q16.16 Parity + Ω_1 Unification (${uni.singleColor.colorHex})
 P33_SEQUENCE = [${primes.join(', ')}]
+OMEGA_SINGLE_COLOR_HEX = "${uni.singleColor.colorHex}"
+OMEGA_SINGLE_RGB = (${r}, ${g}, ${b})
+OMEGA_SINGLE_REACTION = "${uni.singleReaction.id}"
 
 def to_i32(x: int) -> int:
     x &= 0xffffffff
@@ -1272,36 +1393,58 @@ def run_q16_parity(steps: int = 256):
         digest = fnv1a_i32(digest, vel)
     return pos, vel, f"0x{digest:08x}"
 
+def run_omega_unify_q16(steps: int = 128):
+    x, y, z, digest = 65536, 0, 32768, 0x811c9dc5
+    for _ in range(steps):
+        force = to_i32(-q16_mul(65536, x) + q16_mul(8192, z))
+        y = q16_mul(to_i32(y + q16_mul(force, 1048)), 64880)
+        x = to_i32(x + q16_mul(y, 1048))
+        z = to_i32(q16_mul(z, 65472) + q16_mul(1048, to_i32(x - y)))
+        digest = fnv1a_i32(digest, x)
+        digest = fnv1a_i32(digest, y)
+        digest = fnv1a_i32(digest, z)
+    return x, y, z, f"0x{digest:08x}"
+
 if __name__ == "__main__":
-    print(run_q16_parity(256))
+    print(run_q16_parity(256), run_omega_unify_q16(128))
 `;
   }
 
   private emitWebGL2(primes: number[]): string {
     const count = Math.max(1, primes.length);
-    const phaseSum = primes.reduce((acc, p) => acc + p, 0);
+    const uni = runExhaustive23LawUnification();
+    const [r, g, b] = uni.singleColor.rgb.map((v) => (v / 255).toFixed(4));
     return `#version 300 es
-// HELIX WebGL2 Spectral Morphing Shader (P33 tokens=${count}, sum=${phaseSum})
+// HELIX WebGL2 Single Unified Singularity Field (23 Laws -> 1 Color ${uni.singleColor.colorHex}, tokens=${count})
 precision highp float;
 
 out vec4 fragColor;
+in vec2 v_uv;
 uniform float u_time;
 
+const vec3 OMEGA_SINGLE_COLOR = vec3(${r}, ${g}, ${b});
+const float OMEGA_PHASE = ${uni.singleColor.phaseResultantAngleRad.toFixed(6)};
+
 void main() {
-    float phase = (u_time + ${phaseSum}.0) * 137.507764;
-    vec3 col = 0.5 + 0.5 * cos(phase + vec3(0.0, 2.0, 4.0));
-    fragColor = vec4(col, 1.0);
+    float r = length(v_uv * 2.0 - 1.0);
+    float wave = 0.55 + 0.45 * cos(r * 6.2831853 - u_time * 2.0 - OMEGA_PHASE);
+    fragColor = vec4(OMEGA_SINGLE_COLOR * wave, 1.0);
 }`;
   }
 
   private emitSMTLib2(primes: number[]): string {
     const uniquePrimes = Array.from(new Set(primes));
+    const uni = runExhaustive23LawUnification();
     const declarations = uniquePrimes.map((p) => `(declare-const p_${p} Int)`).join('\n');
     const assertions = uniquePrimes
       .map((p) => `(assert (= p_${p} ${p}))\n(assert (and (>= p_${p} 2) (<= p_${p} 137)))`)
       .join('\n');
-    return `; HELIX SMT-LIB2 Verification Script
+    return `; HELIX SMT-LIB2 Verification Script (Ω_1 Unified Singularity: ${uni.singleLaw.lagrangianExactFraction})
 (set-logic QF_LIA)
+(declare-const omega_fusions Int)
+(declare-const omega_remaining_pairs Int)
+(assert (= omega_fusions ${uni.totalFusionsExecuted}))
+(assert (= omega_remaining_pairs 0))
 ${declarations}
 ${assertions}
 (check-sat)
@@ -1377,6 +1520,10 @@ export class HelixAgentNode {
   public fsmState: AutomatonStateV2;
   public godelProduct: bigint;
   public readonly emittedPrimes: number[] = [];
+  public readonly unifiedColorHex: string;
+  public readonly unifiedReactionId: string;
+  public readonly unifiedLagrangianFraction: string;
+  public readonly unifiedQ16DigestHex: string;
 
   private q16Pos: number = 65536;
   private q16Vel: number = 0;
@@ -1415,7 +1562,35 @@ export class HelixAgentNode {
       435.8 + (anchorIdx / (PRIMES_P33.length - 1)) * (700.0 - 435.8),
       BigInt(anchorPrime) << 32n,
     );
+    const uni = runExhaustive23LawUnification();
+    this.unifiedColorHex = uni.singleColor.colorHex;
+    this.unifiedReactionId = uni.singleReaction.id;
+    this.unifiedLagrangianFraction = uni.singleLaw.lagrangianExactFraction;
+    this.unifiedQ16DigestHex = uni.singleLaw.q16Parity.fnv1aDigestHex;
     this.typestate = 'ACTIVE';
+  }
+
+  /**
+   * Sesga los logits crudos P_33 hacia el atractor colapsado de las 23 leyes (Ω_1)
+   * conservando la fase Kaluza-Klein y frecuencia única de unificación antes de la máscara SMT.
+   */
+  public applyGrandUnificationBias(
+    rawLogits: Float32Array | readonly number[],
+    strength: number = 0.25,
+  ): Float32Array {
+    const out = new Float32Array(33);
+    const uni = runExhaustive23LawUnification();
+    const compactPhase = uni.singleLaw.kaluzaCompactPhaseRad;
+    for (let i = 0; i < 33; i++) {
+      const base = rawLogits[i] ?? 0;
+      const p = PRIMES_P33[i];
+      const law = uni.lawsCatalog.find((l) => l.primeP33 === p);
+      const lawHarmonic = law
+        ? Math.cos(law.kaluzaPhaseRad - compactPhase)
+        : Math.cos((p * 137.507764 * Math.PI) / 180 - compactPhase);
+      out[i] = base + strength * lawHarmonic;
+    }
+    return out;
   }
 
   public setAccumulatorZero(isZero: boolean): void {

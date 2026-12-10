@@ -1,13 +1,29 @@
-import { CreatorStudioBanner } from './components/CreatorStudioBanner';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
-import { ArrowLeftRight, Binary, BookOpen, Box, Code2, Cpu, Download, FileCode2, Globe, Grid3x3, ShieldCheck, Terminal } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  Binary,
+  BookOpen,
+  Box,
+  ChevronDown,
+  Code2,
+  Cpu,
+  Download,
+  FileCode2,
+  Globe,
+  Grid3x3,
+  Layers,
+  ShieldCheck,
+  Terminal,
+} from 'lucide-react';
 import { HELIX_OPERATORS, RUNES } from './data/runes';
 import { CompoundWord, INITIAL_COMPOUND_VOCABULARY } from './data/vocabulary';
+import { AiStudioColabWorkspace } from './components/AiStudioColabWorkspace';
 import { VocabularyView } from './components/VocabularyView';
 import { SyntaxParserView } from './components/SyntaxParserView';
 import { GeneratorView } from './components/GeneratorView';
@@ -22,89 +38,42 @@ import { UniversalStudioView } from './components/UniversalStudioView';
 import { DEFAULT_HELIX_PROGRAM } from './utils/helixVm';
 import { DEFAULT_HELIX_CELLS, HelixCell, verifyCellsForProgram } from './utils/helixCells';
 
-type ModuleId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'runes';
+type TechnicalModuleId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'runes';
 
 const STORAGE_KEY = 'helix_os_custom_vocabulary_v1';
 const CELLS_STORAGE_KEY = 'helix_os_custom_cells_v1';
 
-const NAV_ITEMS: {
-  id: ModuleId;
+const TECHNICAL_MODULES: {
+  id: TechnicalModuleId;
   label: string;
-  breadcrumb: string;
+  description: string;
   icon: typeof BookOpen;
 }[] = [
-  {
-    id: 'A',
-    label: 'A · Léxico compuesto',
-    breadcrumb: 'Módulo A · Léxico de instrucciones binarias',
-    icon: BookOpen,
-  },
-  {
-    id: 'B',
-    label: 'B · Sintaxis y Parser',
-    breadcrumb: 'Módulo B · Gramática y AST',
-    icon: Code2,
-  },
-  {
-    id: 'C',
-    label: 'C · Síntesis y Gödel',
-    breadcrumb: 'Módulo C · Generación combinatoria y factorización',
-    icon: Cpu,
-  },
-  {
-    id: 'D',
-    label: 'D · Especificación',
-    breadcrumb: 'Módulo D · Arquitectura de 6 capas',
-    icon: FileCode2,
-  },
-  {
-    id: 'E',
-    label: 'E · Transpilador',
-    breadcrumb: 'Módulo E · Transpilador determinista bidireccional',
-    icon: ArrowLeftRight,
-  },
-  {
-    id: 'F',
-    label: 'F · VM y Shell',
-    breadcrumb: 'Módulo F · Máquina Virtual, REPL y Código Go',
-    icon: Terminal,
-  },
-  {
-    id: 'G',
-    label: 'G · Estudio 3D y WS',
-    breadcrumb: 'Módulo G · Motor 3D glTF/ORM y WebSocket en Vivo',
-    icon: Box,
-  },
-  {
-    id: 'H',
-    label: 'H · Protocolo IA',
-    breadcrumb: 'Módulo H · Decodificación Cero-Alucinaciones y Mini-GPT Helix',
-    icon: Binary,
-  },
-  {
-    id: 'I',
-    label: 'I · Informe Técnico',
-    breadcrumb: 'Módulo I · Informe Técnico, Auditoría Industrial y Benchmark en Vivo',
-    icon: ShieldCheck,
-  },
-  {
-    id: 'J',
-    label: 'J · Web GPU y Universal',
-    breadcrumb: 'Módulo J · Web sin HTML (Cauchy GPU) y Compilador Universal Multi-Lenguaje',
-    icon: Globe,
-  },
-  {
-    id: 'runes',
-    label: 'Tabla de 33 Tokens',
-    breadcrumb: 'Referencia · Léxico base de 33 tokens',
-    icon: Grid3x3,
-  },
+  { id: 'A', label: 'A · Léxico compuesto', description: 'Instrucciones binarias P₃₃', icon: BookOpen },
+  { id: 'B', label: 'B · Sintaxis y Parser', description: 'Gramática EBNF y AST canónico', icon: Code2 },
+  { id: 'C', label: 'C · Síntesis y Gödel', description: 'Factorización combinatoria prima', icon: Cpu },
+  { id: 'D', label: 'D · Especificación', description: 'Arquitectura y células .hlx', icon: FileCode2 },
+  { id: 'E', label: 'E · Transpilador', description: 'Transpilación bidireccional determinista', icon: ArrowLeftRight },
+  { id: 'F', label: 'F · VM y Shell Go', description: 'Máquina virtual Q16.16 y código Go', icon: Terminal },
+  { id: 'G', label: 'G · Estudio 3D y WS', description: 'Escena glTF/ORM y reloj Z₄', icon: Box },
+  { id: 'H', label: 'H · Protocolo IA', description: 'Decodificación restringida SMT', icon: Binary },
+  { id: 'I', label: 'I · Informe e Industria', description: 'Auditoría Merkle y 10 métodos × 23 leyes', icon: ShieldCheck },
+  { id: 'J', label: 'J · Web GPU y Universal', description: '8 compiladores multi-lenguaje', icon: Globe },
+  { id: 'runes', label: '33 Primitivas P₃₃', description: 'Tabla periódica acusto-óptica 33×6', icon: Grid3x3 },
 ];
 
 export default function App() {
-  const [activeModule, setActiveModule] = useState<ModuleId>('A');
+  const initialTvMode =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('screen') === 'tv';
+
+  const [activeDrawerModule, setActiveDrawerModule] = useState<TechnicalModuleId | null>(null);
+  const [modulesMenuOpen, setModulesMenuOpen] = useState(false);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
   const [parserExpression, setParserExpression] = useState('ᚠᚢᚦ');
   const [vmScript, setVmScript] = useState(DEFAULT_HELIX_PROGRAM);
+
   const [customWords, setCustomWords] = useState<CompoundWord[]>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -150,6 +119,17 @@ export default function App() {
     }
   }, [helixCells]);
 
+  useEffect(() => {
+    if (!modulesMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setModulesMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [modulesMenuOpen]);
+
   const fullVocabulary: CompoundWord[] = [
     ...customWords,
     ...INITIAL_COMPOUND_VOCABULARY.filter(
@@ -167,17 +147,17 @@ export default function App() {
 
   const handleOpenInParser = (glyphs: string) => {
     setParserExpression(glyphs);
-    setActiveModule('B');
+    setActiveDrawerModule('B');
   };
 
   const handleOpenInVm = (nextScript: string) => {
     setVmScript(nextScript);
-    setActiveModule('F');
+    setActiveDrawerModule('F');
   };
 
   const handleOpenIn3DStudio = (nextScript: string) => {
     setVmScript(nextScript);
-    setActiveModule('G');
+    setActiveDrawerModule('G');
   };
 
   const handleSaveHelixCell = (nextCell: HelixCell) => {
@@ -205,28 +185,10 @@ export default function App() {
   const handleExportJson = () => {
     const payload = {
       language: 'HELIX Deterministic Procedural Language',
-      version: '1.5',
-      layers: [
-        'Glifo (Vector SVG)',
-        'Fonema AFI',
-        'Primo (Gödel)',
-        'Frecuencia (Hz)',
-        'Opcode SO',
-        'Color procedural H(p) = (p * 137.507764°) mod 360°',
-      ],
-      visualRendering: {
-        directions: ['LTR (Izquierda a Derecha)', 'TTB (Arriba a Abajo)'],
-        writingModes: ['Secuencial', 'Enlazado'],
-        colorSynthesis: 'Circular Vector Mean atan2(sum(sin H), sum(cos H))',
-      },
+      version: '1.6',
       tokenCount: RUNES.length,
       tokens: RUNES,
       operators: HELIX_OPERATORS,
-      grammar: {
-        lexeme: '<Lexema> ::= <Token> | <Token><Token>',
-        statement: '<Sentencia> ::= <Entidad> <Operación> <Modificador>*',
-        expression: '<Expr> ::= <Cláusula> ( (⊕|⊗|⊖|⊡) <Cláusula> )*',
-      },
       lexicon: fullVocabulary,
     };
 
@@ -243,187 +205,229 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  const activeNav = NAV_ITEMS.find((item) => item.id === activeModule) ?? NAV_ITEMS[0];
+  const activeModuleMeta = TECHNICAL_MODULES.find((m) => m.id === activeDrawerModule);
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
-      {/* Desktop Sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
-        <div className="flex h-14 items-center border-b border-slate-200 px-5">
-          <span className="font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
+      {/* Encabezado limpio estilo AI Studio (3 zonas, sin barra lateral monolítica) */}
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
+        <div className="flex min-w-0 items-center gap-2.5 text-sm">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveDrawerModule(null);
+              setModulesMenuOpen(false);
+            }}
+            className="font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap"
+          >
             HELIX
+          </button>
+          <span className="text-slate-300" aria-hidden="true">/</span>
+          <span className="truncate text-xs font-medium text-slate-600 sm:text-sm">
+            {activeModuleMeta
+              ? activeModuleMeta.label
+              : 'Estudio IA · Cuaderno Colab & Cine ORYGEN'}
           </span>
         </div>
 
-        <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Módulos del lenguaje">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeModule === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveModule(item.id)}
-                className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm font-medium transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-blue-50 text-blue-800'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        <div className="flex items-center gap-2 shrink-0" ref={menuContainerRef}>
+          {/* Menú desplegable de Páginas Técnicas (Módulos A-J e Informe) */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setModulesMenuOpen((o) => !o)}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                activeDrawerModule || modulesMenuOpen
+                  ? 'border-blue-600 bg-blue-50 text-blue-700'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>Páginas Desplegables (A–J)</span>
+              <ChevronDown className="h-3.5 w-3.5" />
+            </button>
 
-        <div className="border-t border-slate-200 px-5 py-4 text-xs text-slate-500">
-          <div className="font-mono tabular-nums">33 tokens · {fullVocabulary.length} opcodes</div>
-        </div>
-      </aside>
-
-      {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Bar */}
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-8 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-2 text-sm">
-            <span className="font-display font-semibold text-slate-900 lg:hidden whitespace-nowrap shrink-0">
-              HELIX
-            </span>
-            <span className="text-slate-300 lg:hidden" aria-hidden="true">/</span>
-            <span className="truncate text-xs font-medium text-slate-600 sm:text-sm">
-              {activeNav.breadcrumb}
-            </span>
+            {modulesMenuOpen && (
+              <div className="absolute right-0 mt-2 w-80 rounded-lg border border-slate-200 bg-white p-2 shadow-lg z-40">
+                <div className="flex items-center justify-between border-b border-slate-100 px-2 py-1.5 text-[11px] font-medium text-slate-500">
+                  <span>Módulos de Ingeniería (Desplegables)</span>
+                  {activeDrawerModule && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveDrawerModule(null);
+                        setModulesMenuOpen(false);
+                      }}
+                      className="text-blue-600 hover:underline"
+                    >
+                      Ir al Estudio IA
+                    </button>
+                  )}
+                </div>
+                <div className="mt-1 max-h-96 space-y-0.5 overflow-y-auto">
+                  {TECHNICAL_MODULES.map((mod) => {
+                    const Icon = mod.icon;
+                    const active = activeDrawerModule === mod.id;
+                    return (
+                      <button
+                        key={mod.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveDrawerModule(mod.id);
+                          setModulesMenuOpen(false);
+                        }}
+                        className={`flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors ${
+                          active
+                            ? 'bg-blue-50 text-blue-800'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" />
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold">{mod.label}</div>
+                          <div className="truncate text-[11px] text-slate-500">{mod.description}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <button
             type="button"
             onClick={handleExportJson}
-            className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5" />
-            Exportar JSON
+            Exportar Spec JSON
           </button>
-        </header>
-
-        {/* Mobile/Tablet Horizontal Module Tabs */}
-        <div className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-4 py-2 lg:hidden">
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveModule(item.id)}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                activeModule === item.id
-                  ? 'bg-blue-50 text-blue-800'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
         </div>
+      </header>
 
-        {/* Workspace Viewport */}
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
-      <CreatorStudioBanner onRunProgram={(code) => handleOpenInVm(code)} />
-          {activeModule === 'A' && (
-            <VocabularyView
-              vocabulary={fullVocabulary}
-              onAddWord={handleAddWord}
-              onRemoveWord={handleRemoveWord}
-              onOpenInParser={handleOpenInParser}
-            />
-          )}
+      {/* Área Principal: Pura IA + Colab por defecto, o Página Desplegable técnica bajo demanda */}
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        {activeDrawerModule === null ? (
+          <AiStudioColabWorkspace
+            initialTvMode={initialTvMode}
+            onOpenModuleDrawer={(id) => setActiveDrawerModule(id)}
+            onSyncVmScript={(code) => setVmScript(code)}
+          />
+        ) : (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-2.5">
+              <button
+                type="button"
+                onClick={() => setActiveDrawerModule(null)}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Volver al Estudio IA Principal
+              </button>
+              <span className="text-xs text-slate-500">
+                Página desplegable abierta: <strong className="text-slate-800">{activeModuleMeta?.label}</strong>
+              </span>
+            </div>
 
-          {activeModule === 'B' && (
-            <SyntaxParserView
-              expression={parserExpression}
-              onChangeExpression={setParserExpression}
-              vocabulary={fullVocabulary}
-            />
-          )}
+            {activeDrawerModule === 'A' && (
+              <VocabularyView
+                vocabulary={fullVocabulary}
+                onAddWord={handleAddWord}
+                onRemoveWord={handleRemoveWord}
+                onOpenInParser={handleOpenInParser}
+              />
+            )}
 
-          {activeModule === 'C' && (
-            <GeneratorView
-              vocabulary={fullVocabulary}
-              onAddWord={handleAddWord}
-              onOpenInParser={handleOpenInParser}
-            />
-          )}
+            {activeDrawerModule === 'B' && (
+              <SyntaxParserView
+                expression={parserExpression}
+                onChangeExpression={setParserExpression}
+                vocabulary={fullVocabulary}
+              />
+            )}
 
-          {activeModule === 'D' && (
-            <SpecificationView
-              vocabulary={fullVocabulary}
-              onExportJson={handleExportJson}
-              cells={helixCells}
-              currentVmScript={vmScript}
-              onSaveCell={handleSaveHelixCell}
-              onDeleteCell={handleDeleteHelixCell}
-              onResetAllCells={handleResetHelixCells}
-              onTestCellInVm={handleOpenInVm}
-            />
-          )}
+            {activeDrawerModule === 'C' && (
+              <GeneratorView
+                vocabulary={fullVocabulary}
+                onAddWord={handleAddWord}
+                onOpenInParser={handleOpenInParser}
+              />
+            )}
 
-          {activeModule === 'E' && (
-            <TranspilerView
-              onOpenInParser={handleOpenInParser}
-              onOpenInVm={handleOpenInVm}
-            />
-          )}
+            {activeDrawerModule === 'D' && (
+              <SpecificationView
+                vocabulary={fullVocabulary}
+                onExportJson={handleExportJson}
+                cells={helixCells}
+                currentVmScript={vmScript}
+                onSaveCell={handleSaveHelixCell}
+                onDeleteCell={handleDeleteHelixCell}
+                onResetAllCells={handleResetHelixCells}
+                onTestCellInVm={handleOpenInVm}
+              />
+            )}
 
-          {activeModule === 'F' && (
-            <VmShellView
-              vocabulary={fullVocabulary}
-              script={vmScript}
-              onChangeScript={setVmScript}
-              cells={helixCells}
-              onChangeCells={setHelixCells}
-              onResetCells={handleResetHelixCells}
-              onOpenIn3DStudio={(nextScript) => {
-                setVmScript(nextScript);
-                setActiveModule('G');
-              }}
-            />
-          )}
+            {activeDrawerModule === 'E' && (
+              <TranspilerView
+                onOpenInParser={handleOpenInParser}
+                onOpenInVm={handleOpenInVm}
+              />
+            )}
 
-          {activeModule === 'G' && (
-            <MeshStudio3DView
-              vocabulary={fullVocabulary}
-              script={vmScript}
-              onChangeScript={setVmScript}
-            />
-          )}
+            {activeDrawerModule === 'F' && (
+              <VmShellView
+                vocabulary={fullVocabulary}
+                script={vmScript}
+                onChangeScript={setVmScript}
+                cells={helixCells}
+                onChangeCells={setHelixCells}
+                onResetCells={handleResetHelixCells}
+                onOpenIn3DStudio={(nextScript) => {
+                  setVmScript(nextScript);
+                  setActiveDrawerModule('G');
+                }}
+              />
+            )}
 
-          {activeModule === 'H' && (
-            <AiProtocolView
-              vocabulary={fullVocabulary}
-              cells={helixCells}
-              onOpenInVm={handleOpenInVm}
-              onOpenIn3DStudio={handleOpenIn3DStudio}
-            />
-          )}
+            {activeDrawerModule === 'G' && (
+              <MeshStudio3DView
+                vocabulary={fullVocabulary}
+                script={vmScript}
+                onChangeScript={setVmScript}
+              />
+            )}
 
-          {activeModule === 'I' && (
-            <IndustrialReportView
-              vocabulary={fullVocabulary}
-              activeScript={vmScript}
-              onOpenInVm={handleOpenInVm}
-              onOpenIn3DStudio={handleOpenIn3DStudio}
-            />
-          )}
+            {activeDrawerModule === 'H' && (
+              <AiProtocolView
+                vocabulary={fullVocabulary}
+                cells={helixCells}
+                onOpenInVm={handleOpenInVm}
+                onOpenIn3DStudio={handleOpenIn3DStudio}
+              />
+            )}
 
-          {activeModule === 'J' && (
-            <UniversalStudioView
-              activeVmScript={vmScript}
-              onOpenInVm={handleOpenInVm}
-              onOpenIn3DStudio={handleOpenIn3DStudio}
-            />
-          )}
+            {activeDrawerModule === 'I' && (
+              <IndustrialReportView
+                vocabulary={fullVocabulary}
+                activeScript={vmScript}
+                onOpenInVm={handleOpenInVm}
+                onOpenIn3DStudio={handleOpenIn3DStudio}
+              />
+            )}
 
-          {activeModule === 'runes' && <RunesTableView />}
-        </main>
-      </div>
+            {activeDrawerModule === 'J' && (
+              <UniversalStudioView
+                activeVmScript={vmScript}
+                onOpenInVm={handleOpenInVm}
+                onOpenIn3DStudio={handleOpenIn3DStudio}
+              />
+            )}
+
+            {activeDrawerModule === 'runes' && <RunesTableView />}
+          </div>
+        )}
+      </main>
     </div>
   );
 }

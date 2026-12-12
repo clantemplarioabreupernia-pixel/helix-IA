@@ -219,6 +219,11 @@ import {
   P33_PHONEME_FORMANT_TABLE,
 } from './helixCinemaPipeline';
 import {
+  buildHelixMediaArtifact,
+  HELIX_MATH_METHODS,
+  synthesizeHelixProceduralWav,
+} from './helixMediaStudio';
+import {
   AutomatonStateV2,
   buildHelixTransducerWasmBinary,
   buildQ16ParityWasmBinary,
@@ -2501,6 +2506,53 @@ export function runHelixTestSuite(): TestCaseResult[] {
       galdrPkg.payloadBytes > 512 &&
       galdrPkg.payloadBytes < 51200,
     detail: `TablaAFI=${P33_PHONEME_FORMANT_TABLE.length}, VocalA=${formantMatchA.matched.phoneme}(jaw=${formantMatchA.jawOpen}), VocalU=${formantMatchU.matched.phoneme}(round=${formantMatchU.lipRound}), FFT->${pcmExtracted.matched.phoneme}, SMT=${galdrPkg.smtStatus}, Payload=${(galdrPkg.payloadBytes / 1024).toFixed(2)}KB`,
+  });
+
+  // 57. HELIX AI Studio Multimodal Sin-HTML: Métodos 6-10 + Ω₁ + Síntesis Musical WAV Polifónica + 6 Compiladores
+  const methodArtifacts = HELIX_MATH_METHODS.map((m) =>
+    buildHelixMediaArtifact({
+      prompt: `Síntesis multimodal determinista bajo ${m.shortLabel}`,
+      methodId: m.id,
+      modality: 'multimodal',
+      homotopyP: 0.65,
+      trotterSteps: 64,
+      durationSec: 2,
+      lutId: 'orygen_cyan_gold',
+    }),
+  );
+  const allMethodsSat = methodArtifacts.every(
+    (art) =>
+      art.smtStatus === 'PROVEN_SAT' &&
+      art.primes.length > 0 &&
+      art.compiledTargets.rust.length > 40 &&
+      art.compiledTargets.c99.includes('q16_mul') &&
+      art.compiledTargets.webgl2.length > 40,
+  );
+  const wavCheck = synthesizeHelixProceduralWav(methodArtifacts[0]);
+  const riffTag = String.fromCharCode(
+    wavCheck.wavBytes[0],
+    wavCheck.wavBytes[1],
+    wavCheck.wavBytes[2],
+    wavCheck.wavBytes[3],
+  );
+  const waveTag = String.fromCharCode(
+    wavCheck.wavBytes[8],
+    wavCheck.wavBytes[9],
+    wavCheck.wavBytes[10],
+    wavCheck.wavBytes[11],
+  );
+
+  results.push({
+    id: 'helix-glass-ai-studio-media-generation',
+    name: 'HELIX AI Studio Multimodal Sin-HTML: 6 Núcleos (Clifford/FM/Homotopía/Trotter/Connes/Ω₁) + Música WAV RIFF',
+    passed:
+      methodArtifacts.length === 6 &&
+      allMethodsSat &&
+      riffTag === 'RIFF' &&
+      waveTag === 'WAVE' &&
+      wavCheck.byteLength > 88000 &&
+      wavCheck.peakAmplitude > 0.1,
+    detail: `MétodosSAT=${methodArtifacts.length}/6, WAV=${riffTag}/${waveTag} (${(wavCheck.byteLength / 1024).toFixed(1)}KB @ ${wavCheck.sampleRate}Hz, pico=${wavCheck.peakAmplitude})`,
   });
 
   return results;

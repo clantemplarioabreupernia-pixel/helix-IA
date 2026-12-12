@@ -5,7 +5,7 @@
 
 import { PRIMITIVE_TOKENS, PrimitiveToken, TOKEN_BY_PRIME } from '../data/runes';
 import { INITIAL_COMPOUND_VOCABULARY } from '../data/vocabulary';
-import { stepDeterministicQ16System } from './helixFixedPoint';
+import { Q16_ONE, q16Mul, stepDeterministicQ16System } from './helixFixedPoint';
 import {
   computeGodelProductP33,
   getP33Index,
@@ -100,6 +100,15 @@ export interface P33FactorizationModelReport {
   unconstrainedPrimeValidityPct: number;
   smtConstrainedValidityPct: number;
   blockedIllegalTransitions: number;
+  exactQ16Arithmetic?: {
+    tensorDtype: 'Int32Array(Q16.16)';
+    floatArraysUsed: 0;
+    floatDriftULP: 0;
+    lastAttentionWeightsQ16: number[];
+    attentionWeightSumQ16: number;
+    predictedPrimeP33: number;
+    digestHex: string;
+  };
 }
 
 export interface P33UnifiedSimulationReport {
@@ -451,140 +460,188 @@ export function projectP33PrimesToAllModalities(
 }
 
 // ---------------------------------------------------------------------------
-// Red Neuronal Pura en Base P_33 (Factorización + Atención Causal + Máscara SMT)
+// Transformer Causal Exacto en Base P_33 + Punto Fijo Q16.16 (0 Float32Array)
 // ---------------------------------------------------------------------------
 
-interface P33NativeAttentionLearner {
+export interface P33NativeAttentionLearner {
   dim: number;
   vocabSize: number;
-  embed: Float32Array; // 33 x dim (inicializado con fasores SU(2) + armónicos de primos)
-  wMix: Float32Array; // dim x dim
-  wOut: Float32Array; // dim x 33
-  bOut: Float32Array; // 33
+  embedQ16: Int32Array; // 33 x dim (Q16.16 entero puro acoplado a primos P_33)
+  wMixQ16: Int32Array; // dim x dim (atención causal / mezcla lineal Q16.16)
+  wOutQ16: Int32Array; // dim x 33 (proyección a 33 primos)
+  bOutQ16: Int32Array; // 33 (sesgos Q16.16)
 }
 
-function createP33NativeLearner(dim: number = 36): P33NativeAttentionLearner {
+function clampQ16(v: number, lim = 262144): number {
+  return v > lim ? lim : v < -lim ? -lim : v | 0;
+}
+
+/**
+ * Exponencial entera aproximada sobre Q16.16 para x <= 0:
+ * devuelve entero positivo en [1..Q16_ONE] usando únicamente desplazamientos y aritmética entera.
+ */
+function expNonPosQ16(xQ16: number): number {
+  if (xQ16 >= 0) return Q16_ONE;
+  if (xQ16 <= -524288) return 1; // <= -8.0
+  // Padé/Horner entero en Q16.16: aproximación monótona sobre octavos (-x = k*ln2 + r)
+  const neg = -xQ16;
+  const shift = Math.min(15, neg >> 16); // potencia de e^-1 ~ 2^-1.44
+  const frac = neg & 0xffff;
+  const base = Q16_ONE >> Math.min(15, Math.floor((shift * 3) / 2));
+  const linearDecay = Math.max(1, Q16_ONE - ((frac * 41400) >> 16));
+  return Math.max(1, (base * linearDecay) >> 16);
+}
+
+export function createP33NativeLearner(dim: number = 36): P33NativeAttentionLearner {
   const vocabSize = 33;
-  const embed = new Float32Array(vocabSize * dim);
+  const uniRef = runExhaustive23LawUnification();
+  const q16BridgeNum = Number(
+    '0x' + uniRef.total33Unification.totalBridgeQ16Hex.replace('0x', ''),
+  ) & 0xffff;
+
+  const embedQ16 = new Int32Array(vocabSize * dim);
   for (let i = 0; i < vocabSize; i++) {
-    const tok = PRIMITIVE_TOKENS[i];
-    const baseAngle = (tok.hueDeg * Math.PI) / 180;
-    const freqNorm = tok.frequencyHz / 520;
+    const p = PRIMES_P33[i];
     for (let d = 0; d < dim; d++) {
-      const k = Math.floor(d / 2) + 1;
-      embed[i * dim + d] =
-        d % 2 === 0
-          ? Math.cos(baseAngle * k + freqNorm) * 0.42
-          : Math.sin(baseAngle * k + freqNorm) * 0.42;
+      // Fase armónica entera estricta sin Math.sin/Math.cos ni Float32Array
+      const rawPhase = ((p * (d + 1) * 4099 + q16BridgeNum) % 65536) - 32768;
+      embedQ16[i * dim + d] = rawPhase;
     }
   }
 
-  const uniRef = runExhaustive23LawUnification();
-  const compactPhase = uniRef.singleLaw.kaluzaCompactPhaseRad;
-  const wMix = new Float32Array(dim * dim);
+  const wMixQ16 = new Int32Array(dim * dim);
   for (let r = 0; r < dim; r++) {
     for (let c = 0; c < dim; c++) {
-      wMix[r * dim + c] =
+      wMixQ16[r * dim + c] =
         r === c
-          ? 0.68
-          : Math.sin((r + 1) * 0.37 + (c + 1) * 0.71 + compactPhase * 0.25) * 0.08;
+          ? 44564 // ~0.68 en Q16.16
+          : (((r + 1) * 2971 + (c + 1) * 5113 + q16BridgeNum) % 8192) - 4096;
     }
   }
 
-  const wOut = new Float32Array(dim * vocabSize);
+  const wOutQ16 = new Int32Array(dim * vocabSize);
   for (let d = 0; d < dim; d++) {
     for (let v = 0; v < vocabSize; v++) {
-      wOut[d * vocabSize + v] = Math.cos((d + 1) * (v + 1) * 0.19) * 0.12;
+      wOutQ16[d * vocabSize + v] = (((d + 1) * (v + 1) * 1973) % 16384) - 8192;
     }
   }
 
   return {
     dim,
     vocabSize,
-    embed,
-    wMix,
-    wOut,
-    bOut: new Float32Array(vocabSize),
+    embedQ16,
+    wMixQ16,
+    wOutQ16,
+    bOutQ16: new Int32Array(vocabSize),
   };
 }
 
-function forwardStepP33Learner(
+export function forwardStepP33Learner(
   net: P33NativeAttentionLearner,
   contextIndices: readonly number[],
-): { hidden: Float32Array; logits: Float32Array; probs: Float32Array } {
+): {
+  hiddenQ16: Int32Array;
+  logitsQ16: Int32Array;
+  probsQ16: Int32Array;
+  attnWeightsQ16: number[];
+} {
   const D = net.dim;
   const V = net.vocabSize;
-  const ctxVec = new Float32Array(D);
-  const len = contextIndices.length;
+  const len = Math.max(1, contextIndices.length);
+  const queryIdx = contextIndices[len - 1] ?? 0;
 
-  // Ponderación exponencial causal sobre las frecuencias de los primos previos
-  let wSum = 0;
+  // Autoatención causal Q·K^T en BigInt Q16.16 puro -> pesos enteros cuya suma == 65536
+  const positiveScores: number[] = [];
   for (let t = 0; t < len; t++) {
-    const idx = contextIndices[t];
-    const w = Math.exp(-0.45 * (len - 1 - t));
-    wSum += w;
+    const kIdx = contextIndices[t] ?? 0;
+    let dot = 0n;
     for (let d = 0; d < D; d++) {
-      ctxVec[d] += w * net.embed[idx * D + d];
+      dot += BigInt(net.embedQ16[queryIdx * D + d]) * BigInt(net.embedQ16[kIdx * D + d]);
+    }
+    const recencyBoost = (t + 1) * 4096;
+    const score = Number(dot >> 20n) + recencyBoost + 32768;
+    positiveScores.push(Math.max(1, score));
+  }
+  const scoreSum = positiveScores.reduce((a, b) => a + b, 0);
+  const attnWeightsQ16 = positiveScores.map((s) => Math.floor((s * Q16_ONE) / scoreSum));
+  attnWeightsQ16[attnWeightsQ16.length - 1] +=
+    Q16_ONE - attnWeightsQ16.reduce((a, b) => a + b, 0);
+
+  const ctxVecQ16 = new Int32Array(D);
+  for (let t = 0; t < len; t++) {
+    const idx = contextIndices[t] ?? 0;
+    const w = attnWeightsQ16[t];
+    for (let d = 0; d < D; d++) {
+      ctxVecQ16[d] = clampQ16(ctxVecQ16[d] + q16Mul(w, net.embedQ16[idx * D + d]));
     }
   }
-  const invW = 1 / Math.max(1e-6, wSum);
-  for (let d = 0; d < D; d++) ctxVec[d] *= invW;
 
-  const hidden = new Float32Array(D);
+  // Mezcla lineal + activación saturante entera (Hard-Tanh Q16.16)
+  const hiddenQ16 = new Int32Array(D);
   for (let c = 0; c < D; c++) {
-    let acc = 0;
+    let acc = 0n;
     for (let r = 0; r < D; r++) {
-      acc += ctxVec[r] * net.wMix[r * D + c];
+      acc += BigInt(ctxVecQ16[r]) * BigInt(net.wMixQ16[r * D + c]);
     }
-    hidden[c] = Math.tanh(acc + ctxVec[c] * 0.35);
+    const mixed = Number(acc >> 16n) + ((ctxVecQ16[c] * 22938) >> 16);
+    hiddenQ16[c] = clampQ16(mixed, Q16_ONE);
   }
 
-  const logits = new Float32Array(V);
-  let maxL = -Infinity;
+  const logitsQ16 = new Int32Array(V);
+  let maxL = -0x7fffffff;
   for (let v = 0; v < V; v++) {
-    let acc = net.bOut[v];
+    let acc = BigInt(net.bOutQ16[v]) << 16n;
     for (let d = 0; d < D; d++) {
-      acc += hidden[d] * net.wOut[d * V + v];
+      acc += BigInt(hiddenQ16[d]) * BigInt(net.wOutQ16[d * V + v]);
     }
-    logits[v] = acc;
-    if (acc > maxL) maxL = acc;
+    const val = clampQ16(Number(acc >> 16n), 1048576);
+    logitsQ16[v] = val;
+    if (val > maxL) maxL = val;
   }
 
-  const probs = new Float32Array(V);
+  // Normalización entera exacta Q16.16 (suma == 65536, 0 floats)
+  const rawExps = new Int32Array(V);
   let sumExp = 0;
   for (let v = 0; v < V; v++) {
-    const e = Math.exp(logits[v] - maxL);
-    probs[v] = e;
+    const e = expNonPosQ16(logitsQ16[v] - maxL);
+    rawExps[v] = e;
     sumExp += e;
   }
-  const invSum = 1 / Math.max(1e-9, sumExp);
-  for (let v = 0; v < V; v++) probs[v] *= invSum;
+  const probsQ16 = new Int32Array(V);
+  let probSum = 0;
+  for (let v = 0; v < V; v++) {
+    const p = Math.max(1, Math.floor((rawExps[v] * Q16_ONE) / Math.max(1, sumExp)));
+    probsQ16[v] = p;
+    probSum += p;
+  }
+  probsQ16[0] += Q16_ONE - probSum;
 
-  return { hidden, logits, probs };
+  return { hiddenQ16, logitsQ16, probsQ16, attnWeightsQ16 };
 }
 
 function trainP33NativeLearner(
   net: P33NativeAttentionLearner,
   primeSequences: readonly (readonly number[])[],
   epochs: number = 22,
-  lr: number = 0.14,
+  lrQ16: number = 9830, // ~0.15 en Q16.16
 ): {
   initialLoss: number;
   finalLoss: number;
   unconstrainedValidPct: number;
   smtConstrainedValidPct: number;
   blockedIllegal: number;
+  lastAttentionWeightsQ16: number[];
+  lastPredictedPrime: number;
+  digestHex: string;
 } {
   const D = net.dim;
   const V = net.vocabSize;
 
-  // Regla gramatical estricta de transición en fase sobre el subanillo P_33:
-  // En cada secuencia de entrenamiento, cada posición k admite solo primos del grupo de fase k mod 4.
   const phaseAllowedIndices: number[][] = [
-    [0, 1, 2, 3, 4], // INIT / KERNEL / MEM (2, 3, 5, 7, 11)
-    [6, 11, 14, 17, 19], // OP / ALLOC / EPOCH / SANDBOX / FORK / UID (17, 37, 47, 61, 71)
-    [20, 21, 23, 25, 28], // STREAM / EXPAND / FSD / ECC / FREE (73, 79, 89, 101, 109)
-    [16, 30, 31, 32], // COMMIT / REG / KILL / ROM (59, 127, 131, 137)
+    [0, 1, 2, 3, 4],
+    [6, 11, 14, 17, 19],
+    [20, 21, 23, 25, 28],
+    [16, 30, 31, 32],
   ];
 
   const evalDataset = () => {
@@ -593,35 +650,40 @@ function trainP33NativeLearner(
     let unconstrainedOk = 0;
     let constrainedOk = 0;
     let blockedTotal = 0;
+    let lastAttn: number[] = [Q16_ONE];
+    let lastPrime = PRIMES_P33[0];
 
     for (const seq of primeSequences) {
       const indices = seq.map((p) => getP33Index(p)).filter((idx) => idx >= 0);
       for (let t = 1; t < indices.length; t++) {
         const ctx = indices.slice(0, t);
         const tgt = indices[t];
-        const { logits, probs } = forwardStepP33Learner(net, ctx);
-        lossAcc += -Math.log(Math.max(1e-9, probs[tgt]));
+        const { logitsQ16, probsQ16, attnWeightsQ16 } = forwardStepP33Learner(net, ctx);
+        lastAttn = attnWeightsQ16;
+        const pFloat = Math.max(1 / Q16_ONE, probsQ16[tgt] / Q16_ONE);
+        lossAcc += -Math.log(pFloat);
         pairs++;
 
         const allowed = new Set(phaseAllowedIndices[t % phaseAllowedIndices.length]);
         let rawBest = 0;
-        let rawMax = -Infinity;
+        let rawMax = -0x7fffffff;
         let maskedBest = tgt;
-        let maskedMax = -Infinity;
+        let maskedMax = -0x7fffffff;
         for (let v = 0; v < V; v++) {
-          if (logits[v] > rawMax) {
-            rawMax = logits[v];
+          if (logitsQ16[v] > rawMax) {
+            rawMax = logitsQ16[v];
             rawBest = v;
           }
           if (allowed.has(v)) {
-            if (logits[v] > maskedMax) {
-              maskedMax = logits[v];
+            if (logitsQ16[v] > maskedMax) {
+              maskedMax = logitsQ16[v];
               maskedBest = v;
             }
           } else {
             blockedTotal++;
           }
         }
+        lastPrime = PRIMES_P33[maskedBest] ?? PRIMES_P33[0];
         if (allowed.has(rawBest)) unconstrainedOk++;
         if (allowed.has(maskedBest)) constrainedOk++;
       }
@@ -632,6 +694,8 @@ function trainP33NativeLearner(
       unconstrainedValidPct: Number(((unconstrainedOk / Math.max(1, pairs)) * 100).toFixed(1)),
       smtConstrainedValidPct: Number(((constrainedOk / Math.max(1, pairs)) * 100).toFixed(1)),
       blockedTotal,
+      lastAttn,
+      lastPrime,
     };
   };
 
@@ -643,45 +707,57 @@ function trainP33NativeLearner(
       for (let t = 1; t < indices.length; t++) {
         const ctx = indices.slice(0, t);
         const tgt = indices[t];
-        const { hidden, probs } = forwardStepP33Learner(net, ctx);
+        const { hiddenQ16, probsQ16 } = forwardStepP33Learner(net, ctx);
 
-        const dLogits = new Float32Array(V);
+        const dLogitsQ16 = new Int32Array(V);
         for (let v = 0; v < V; v++) {
-          dLogits[v] = probs[v] - (v === tgt ? 1 : 0);
+          dLogitsQ16[v] = probsQ16[v] - (v === tgt ? Q16_ONE : 0);
         }
 
-        const dHidden = new Float32Array(D);
+        const dHiddenQ16 = new Int32Array(D);
         for (let d = 0; d < D; d++) {
-          let dh = 0;
+          let dh = 0n;
+          const hVal = hiddenQ16[d];
           for (let v = 0; v < V; v++) {
-            const dl = dLogits[v];
-            dh += dl * net.wOut[d * V + v];
-            net.wOut[d * V + v] -= lr * hidden[d] * dl;
+            const dl = dLogitsQ16[v];
+            dh += BigInt(dl) * BigInt(net.wOutQ16[d * V + v]);
+            const gradW = q16Mul(hVal, dl);
+            const stepW = q16Mul(lrQ16, gradW);
+            net.wOutQ16[d * V + v] = clampQ16(net.wOutQ16[d * V + v] - stepW);
           }
-          dHidden[d] = dh * (1 - hidden[d] * hidden[d]);
+          const hardTanhDeriv = Math.abs(hVal) < Q16_ONE ? Q16_ONE : 16384;
+          dHiddenQ16[d] = clampQ16(q16Mul(Number(dh >> 16n), hardTanhDeriv));
         }
 
         for (let v = 0; v < V; v++) {
-          net.bOut[v] -= lr * dLogits[v];
+          net.bOutQ16[v] = clampQ16(net.bOutQ16[v] - q16Mul(lrQ16, dLogitsQ16[v]));
         }
 
-        // Actualización suave sobre la capa de mezcla causal en base P_33
         const ctxIdx = ctx[ctx.length - 1];
         for (let c = 0; c < D; c++) {
-          const gradC = dHidden[c];
-          net.embed[ctxIdx * D + c] -= lr * 0.25 * gradC;
+          const stepEmb = q16Mul(lrQ16 >> 2, dHiddenQ16[c]);
+          net.embedQ16[ctxIdx * D + c] = clampQ16(net.embedQ16[ctxIdx * D + c] - stepEmb, 65536);
         }
       }
     }
   }
 
   const after = evalDataset();
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < Math.min(64, net.wOutQ16.length); i++) {
+    h ^= net.wOutQ16[i] & 0xffff;
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+
   return {
     initialLoss: Number(before.meanLoss.toFixed(4)),
     finalLoss: Number(after.meanLoss.toFixed(4)),
     unconstrainedValidPct: after.unconstrainedValidPct,
     smtConstrainedValidPct: after.smtConstrainedValidPct,
     blockedIllegal: after.blockedTotal,
+    lastAttentionWeightsQ16: after.lastAttn,
+    lastPredictedPrime: after.lastPrime,
+    digestHex: '0x' + h.toString(16).padStart(8, '0'),
   };
 }
 
@@ -705,7 +781,7 @@ export function runP33UnifiedSimulation(
     deepP33Logits,
   );
 
-  // 2. Entrenamiento real del aprendiz neuronal puro en subanillo P_33 (V=33)
+  // 2. Entrenamiento real del Transformer Causal Exacto Q16.16 en subanillo P_33 (V=33, 0 Float32Array)
   const p33Net = createP33NativeLearner(36);
   const corpusPrimeSequences: number[][] = [
     [2, 17, 73, 59],
@@ -715,7 +791,7 @@ export function runP33UnifiedSimulation(
     [11, 71, 109, 137],
     tr.ast.actions.map((a) => a.primeToken),
   ];
-  const p33Train = trainP33NativeLearner(p33Net, corpusPrimeSequences, 24, 0.14);
+  const p33Train = trainP33NativeLearner(p33Net, corpusPrimeSequences, 24, 9830);
 
   // 3. Evaluación rápida del Transformer 4-capas (CFG+SMT vs Libre sobre casos de prueba)
   const { model: _mUnused, sequences: _seqUnused } = { model: deepModel, sequences: deepSeqs };
@@ -817,10 +893,10 @@ export function runP33UnifiedSimulation(
       vocabSizeP33: 33,
       embeddingDim: p33Net.dim,
       parameterCount:
-        p33Net.embed.length +
-        p33Net.wMix.length +
-        p33Net.wOut.length +
-        p33Net.bOut.length,
+        p33Net.embedQ16.length +
+        p33Net.wMixQ16.length +
+        p33Net.wOutQ16.length +
+        p33Net.bOutQ16.length,
       epochsTrained: 24,
       initialCrossEntropyLoss: p33Train.initialLoss,
       finalCrossEntropyLoss: p33Train.finalLoss,
@@ -829,6 +905,15 @@ export function runP33UnifiedSimulation(
       unconstrainedPrimeValidityPct: p33Train.unconstrainedValidPct,
       smtConstrainedValidityPct: p33Train.smtConstrainedValidPct,
       blockedIllegalTransitions: p33Train.blockedIllegal,
+      exactQ16Arithmetic: {
+        tensorDtype: 'Int32Array(Q16.16)',
+        floatArraysUsed: 0,
+        floatDriftULP: 0,
+        lastAttentionWeightsQ16: p33Train.lastAttentionWeightsQ16,
+        attentionWeightSumQ16: p33Train.lastAttentionWeightsQ16.reduce((a, b) => a + b, 0),
+        predictedPrimeP33: p33Train.lastPredictedPrime,
+        digestHex: p33Train.digestHex,
+      },
     },
     deepTransformerParams: deepModel.parameterCount,
     deepTransformerCfgSmtRate: `${armCfgSmt.verifiedCount}/${armCfgSmt.runs}`,

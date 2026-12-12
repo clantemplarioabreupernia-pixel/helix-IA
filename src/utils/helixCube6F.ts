@@ -513,3 +513,128 @@ export function queryGeodesicRingByPrimes(
     .slice(0, topK);
 }
 
+// ============================================================================
+// ÁLGEBRA CÚBICA CANÓNICA UNIFICADA (HoloVoxel 8B ⇄ Cube6F± 25B ⇄ Cauchy/Pauli 28B)
+// ============================================================================
+
+export interface CanonicalUnifiedCubeEnvelope {
+  id: string;
+  conjugateCube: ConjugateMirrorCubeState;
+  holoFaces6: [number, number, number, number, number, number];
+  holoPacked8Bytes: { low32: number; high32: number };
+  pauli28BytesMeta: {
+    posQ16: [number, number, number];
+    detFQ16: number;
+    faceMaskLo32: number;
+    faceMaskHi32: number;
+    polarSign: 1 | -1;
+  };
+  activePrimesP33: number[];
+  canonicalSha256: string;
+}
+
+/**
+ * Proyecta un Cube6F (±) hacia las 6 caras discretas [0..33]⁶ y el par de 8 bytes (low32, high32)
+ * compatible bit-a-bit con HoloVoxelGrid (helixUnifiedEngine.ts).
+ */
+export function projectCube6FToHoloVoxel(
+  cube: Cube6FState,
+  phaseQuad = 0,
+): { faces6: [number, number, number, number, number, number]; low32: number; high32: number } {
+  const faces6: [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
+  let low = 0;
+  for (let f = 0; f < 6; f++) {
+    const count = Math.min(33, popcount33(cube.faces33[f]));
+    faces6[f] = count;
+    if (f < 5) {
+      low |= (count & 0x3f) << (f * 6);
+    }
+  }
+  const f5 = faces6[5] & 0x3f;
+  low |= (f5 & 0x03) << 30;
+  const high = ((f5 >> 2) & 0x0f) | ((phaseQuad & 0x03) << 4);
+  return { faces6, low32: low >>> 0, high32: high >>> 0 };
+}
+
+/**
+ * Convierte 6 caras discretas HoloVoxel [0..33]⁶ en un ConjugateMirrorCubeState Cube6F (±) completo.
+ */
+export function projectHoloVoxelToCube6F(
+  id: string,
+  faces6: readonly [number, number, number, number, number, number],
+  polarSign: 1 | -1 = 1,
+): ConjugateMirrorCubeState {
+  const pos: [bigint, bigint, bigint, bigint, bigint, bigint] = [0n, 0n, 0n, 0n, 0n, 0n];
+  const neg: [bigint, bigint, bigint, bigint, bigint, bigint] = [0n, 0n, 0n, 0n, 0n, 0n];
+  for (let f = 0; f < 6; f++) {
+    const cnt = Math.max(0, Math.min(33, Math.floor(faces6[f] ?? 0)));
+    const mask = cnt === 0 ? 0n : (1n << BigInt(cnt)) - 1n;
+    if (polarSign >= 0) {
+      pos[f] = mask;
+      neg[f] = (~mask & MASK_33) & (1n << BigInt((f * 5 + 3) % 33));
+    } else {
+      neg[f] = mask;
+      pos[f] = (~mask & MASK_33) & (1n << BigInt((f * 5 + 3) % 33));
+    }
+  }
+  return createConjugateMirrorCube(id, pos, neg);
+}
+
+/**
+ * Unifica las 4 representaciones cúbicas/celdas del ecosistema HELIX
+ * (Cube6F± 25B, HoloVoxel 8B, Cauchy Mat3 / HybridSplat 28B y Pauli-SoA 28B)
+ * en una única envolvente algebraica sobre P₃₃ y punto fijo Q16.16.
+ */
+export function unifyToCanonicalCube6F(params: {
+  id: string;
+  primes?: readonly number[];
+  holoFaces6?: readonly [number, number, number, number, number, number];
+  posXYZ?: readonly [number, number, number];
+  detF?: number;
+  polarSign?: 1 | -1;
+}): CanonicalUnifiedCubeEnvelope {
+  const polarSign: 1 | -1 = params.polarSign ?? 1;
+  const primes =
+    params.primes && params.primes.length > 0
+      ? params.primes.filter((p) => RUNES.some((r) => r.prime === p))
+      : params.holoFaces6
+        ? params.holoFaces6.map((cnt, idx) => RUNES[Math.max(0, Math.min(32, cnt - 1 + idx))].prime)
+        : [2, 3, 7, 13, 37, 137];
+
+  const conjugateCube = params.holoFaces6
+    ? projectHoloVoxelToCube6F(params.id, params.holoFaces6, polarSign)
+    : encodePrimesToConjugateCube(params.id, primes, polarSign);
+
+  const holoProj = projectCube6FToHoloVoxel(conjugateCube.cube, polarSign > 0 ? 1 : 3);
+  const pos = params.posXYZ ?? [0.154312, -0.35173, 2.420532];
+  const detF = Math.max(0.05, params.detF ?? 1.435696);
+  const q16Scale = 65536;
+
+  const pauli28BytesMeta = {
+    posQ16: [
+      Math.round(pos[0] * q16Scale),
+      Math.round(pos[1] * q16Scale),
+      Math.round(pos[2] * q16Scale),
+    ] as [number, number, number],
+    detFQ16: Math.round(detF * q16Scale),
+    faceMaskLo32: holoProj.low32,
+    faceMaskHi32: holoProj.high32,
+    polarSign,
+  };
+
+  const canonicalSha256 = sha256Hex(
+    `helix.canonical.cube6f|${conjugateCube.conjugateCidSha256}|${holoProj.low32}|${holoProj.high32}|${pauli28BytesMeta.detFQ16}`,
+  );
+
+  return {
+    id: params.id,
+    conjugateCube,
+    holoFaces6: holoProj.faces6,
+    holoPacked8Bytes: { low32: holoProj.low32, high32: holoProj.high32 },
+    pauli28BytesMeta,
+    activePrimesP33: [...new Set(primes)],
+    canonicalSha256,
+  };
+}
+
+

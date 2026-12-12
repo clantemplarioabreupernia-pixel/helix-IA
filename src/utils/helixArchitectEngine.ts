@@ -275,14 +275,13 @@ export function generateDeterministicSocraticEngineeringReply(params: {
       '¿Generamos el paquete autónomo de la semilla para despliegue embebido?',
     ];
   } else {
-    pedagogicalFormula = artifact.unification.tenMethodsSummary
-      ? `Ω₁: ||M||=${artifact.unification.tenMethodsSummary.method6Clifford.totalMultivectorNorm} · Δ_Parseval=${artifact.unification.tenMethodsSummary.method7FourierMellin.parsevalConservationError} · Tr_Connes=${artifact.unification.tenMethodsSummary.method10ConnesNcg.spectralActionTrace}`
-      : 'H(u,p) = (1-p)F(u) + pG(u) = 0';
+    const t33 = artifact.unification.total33Unification;
+    pedagogicalFormula = `Ω_TOTAL: ℒ = ${t33.totalLagrangianFraction} (${t33.totalLagrangianDecimal24.slice(0, 12)}) · Q16=${t33.totalBridgeQ16Hex} · 560 fusiones → 33× Espectro P₃₃`;
     domainLesson =
-      `Tu petición quedó normalizada al dominio ${tr.ast.domain} mediante transducción canónica y validada por la aduana SMT (${smtStatus}). El sistema fusiona las restricciones discretas sobre el subanillo P₃₃=[${artifact.primes.join(', ')}] en una única trayectoria determinista integrable por Clifford Cl(3,0), Fourier–Mellin y Connes.`;
+      `Tu petición quedó unificada en el Puente Matemático Único Ω_TOTAL (${t33.lawsCount} leyes × 10 métodos, ${t33.totalFusionsExecuted} fusiones exactas en subanillo P₃₃, 0 leyes sueltas) y validada por la aduana SMT (${smtStatus}). Desde ese único atractor emergen simultáneamente los 33 primos, 33 colores, 33 notas musicales, 33 frecuencias Hz y 33 imágenes espectrales, proyectados aquí al dominio ${tr.ast.domain} con P₃₃=[${artifact.primes.join(', ')}].`;
     followUpQuestions = [
       '¿En qué perfil quieres especializar ahora esta solución: Núcleo Maestro, Audio DSP, Render 3D o Embebido Q16.16?',
-      '¿Prefieres inspeccionar la demostración formal en SMT-LIB2 o generar el código destino en Rust / C99 / Go?',
+      '¿Prefieres inspeccionar el espectro completo de 33 imágenes/colores/notas o exportar código Rust / C99 / Go?',
       '¿Consolidamos este diseño como una celda persistente en el Anillo Geodésico SQLite?',
     ];
   }

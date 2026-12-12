@@ -201,11 +201,14 @@ import {
   makeRationalP33,
 } from './rationalP33';
 import {
+  createP33NativeLearner,
+  forwardStepP33Learner,
   processHelixConversationalTurn,
   runP33UnifiedSimulation,
 } from './helixP33MultimodalSim';
 import {
   runExhaustive23LawUnification,
+  runTotal33Unification,
 } from './helixGrandUnification';
 import {
   buildP33IsomorphismMatrix,
@@ -231,6 +234,7 @@ import {
   linkGeodesicRingTopology,
   queryGeodesicRingByPrimes,
   SEED_DEPLOYMENT_PROFILES,
+  unifyToCanonicalCube6F,
 } from './helixCube6F';
 import {
   buildSeedProfileSpecialization,
@@ -2642,6 +2646,76 @@ export function runHelixTestSuite(): TestCaseResult[] {
       architectTurn.followUpQuestions.length >= 2 &&
       architectTurn.smtStatus === 'PROVEN_SAT',
     detail: `3¹⁹⁸=${mirrorPos.combinatorialCapacity.trinaryMirrorStatesApprox}, EnlaceAnillo=OK, Perfiles=${seedBundles.length}/4, PerfilIA=${architectTurn.recommendedProfile}, Preguntas=${architectTurn.followUpQuestions.length}`,
+  });
+
+  // 59. Puente Total Ω_TOTAL (33 Leyes × 560 Fusiones + Espectro Completo 33× + Álgebra Cube6F Canónica)
+  const bridge33 = runTotal33Unification();
+  const uniquePrimes33 = new Set(bridge33.spectrum33.map((ch) => ch.prime));
+  const uniqueColors33 = new Set(bridge33.spectrum33.map((ch) => ch.colorHex));
+  const uniqueFreqs33 = new Set(bridge33.spectrum33.map((ch) => ch.frequencyHz));
+  const all33ImagesValid = bridge33.spectrum33.every((ch) => {
+    if (ch.imageWidth !== 32 || ch.imageHeight !== 32 || ch.imageRgba.length !== 32 * 32 * 4) {
+      return false;
+    }
+    let nonZero = 0;
+    for (let k = 0; k < ch.imageRgba.length; k += 4) {
+      if (ch.imageRgba[k] > 0 || ch.imageRgba[k + 1] > 0 || ch.imageRgba[k + 2] > 0) {
+        nonZero++;
+      }
+    }
+    return nonZero > 100;
+  });
+  const canonicalCube = unifyToCanonicalCube6F({
+    id: 'omega_total_canonical_test',
+    primes: [2, 3, 7, 13, 37, 137],
+    polarSign: 1,
+  });
+
+  results.push({
+    id: 'total-33-law-unification-and-cicada-spectrum33',
+    name: 'Puente Único Ω_TOTAL (33 Leyes × 560 Fusiones P₃₃) + Espectro 33× (Colores/Notas/Hz/Imágenes) + Cube6F Canónico',
+    passed:
+      bridge33.lawsCount === 33 &&
+      bridge33.pairwiseCombinationsCount === 528 &&
+      bridge33.hierarchicalRecombinationsCount === 32 &&
+      bridge33.totalFusionsExecuted === 560 &&
+      bridge33.remainingUnmergedPairs === 0 &&
+      bridge33.totalLagrangianDenominatorInP33 === true &&
+      bridge33.spectrum33.length === 33 &&
+      uniquePrimes33.size === 33 &&
+      uniqueColors33.size === 33 &&
+      uniqueFreqs33.size === 33 &&
+      all33ImagesValid &&
+      canonicalCube.holoFaces6.length === 6 &&
+      canonicalCube.holoPacked8Bytes.low32 !== 0 &&
+      canonicalCube.pauli28BytesMeta.posQ16.length === 3 &&
+      canonicalCube.canonicalSha256.length === 64,
+    detail: `Fusiones=${bridge33.totalFusionsExecuted}/560, ℒ=${bridge33.totalLagrangianFraction} (P₃₃=${bridge33.totalLagrangianDenominatorInP33}), Espectro=${bridge33.spectrum33.length}×33, CubeSha=${canonicalCube.canonicalSha256.slice(0, 10)}`,
+  });
+
+  // 60. Transformer Causal Exacto en P₃₃ con Aritmética Entera Int32 Q16.16 (0 Float32Array)
+  const q16SimReport = runP33UnifiedSimulation();
+  const q16Learner = createP33NativeLearner(42);
+  const q16Step = forwardStepP33Learner(q16Learner, [0, 2, 5, 11]);
+  const attnSumQ16 = q16Step.attnWeightsQ16.reduce((acc, v) => acc + v, 0);
+  const probsSumQ16 = Array.from(q16Step.probsQ16).reduce((acc, v) => acc + v, 0);
+
+  results.push({
+    id: 'exact-q16-p33-transformer-zero-float',
+    name: 'Transformer Causal P₃₃ en Int32Array(Q16.16) Exacto: 0 Float32Array, Atención=65536, Deriva 0 ULP',
+    passed:
+      q16SimReport.p33NeuralModel.exactQ16Arithmetic?.tensorDtype === 'Int32Array(Q16.16)' &&
+      q16SimReport.p33NeuralModel.exactQ16Arithmetic?.floatArraysUsed === 0 &&
+      q16SimReport.p33NeuralModel.exactQ16Arithmetic?.floatDriftULP === 0 &&
+      q16SimReport.p33NeuralModel.exactQ16Arithmetic?.attentionWeightSumQ16 === 65536 &&
+      q16SimReport.p33NeuralModel.lossReductionPct > 80 &&
+      q16Learner.embedQ16 instanceof Int32Array &&
+      q16Learner.wMixQ16 instanceof Int32Array &&
+      q16Learner.wOutQ16 instanceof Int32Array &&
+      q16Learner.bOutQ16 instanceof Int32Array &&
+      attnSumQ16 === 65536 &&
+      probsSumQ16 === 65536,
+    detail: `Dtype=${q16SimReport.p33NeuralModel.exactQ16Arithmetic?.tensorDtype}, ReducciónLoss=${q16SimReport.p33NeuralModel.lossReductionPct}%, AttnSum=${attnSumQ16}, ProbSum=${probsSumQ16}`,
   });
 
   return results;

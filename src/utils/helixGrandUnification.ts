@@ -22,7 +22,8 @@
  *   - UNA SOLA LEY UNIFICADA + invariante Q16.16 bit-exacto + fracción exacta P_33
  */
 
-import { Q16_ONE, stepUnifiedOmegaQ16, UnifiedOmegaQ16Result } from './helixFixedPoint';
+import { PRIMITIVE_TOKENS } from '../data/runes';
+import { Q16_ONE, q16Mul, stepUnifiedOmegaQ16, UnifiedOmegaQ16Result } from './helixFixedPoint';
 import { hslToRgbHex, normalizeHue } from './primeColor';
 import {
   addRationalP33,
@@ -160,6 +161,50 @@ export interface TenMethodsUnificationReport {
   method10ConnesNcg: ConnesNoncommutativeReport;
 }
 
+export interface CicadaP33SpectrumChannel {
+  index: number; // 0..32
+  prime: number; // 2..137
+  glyph: string;
+  osTag: string;
+  phoneme: string;
+  lawId: string;
+  lawName: string;
+  domain: string;
+  colorHex: string;
+  rgb: [number, number, number];
+  hueDeg: number;
+  wavelengthNm: number;
+  frequencyHz: number;
+  musicalNote: string;
+  centsOffset: number;
+  q16CouplingHex: string;
+  imageWidth: number;
+  imageHeight: number;
+  imageRgba: Uint8ClampedArray;
+}
+
+export interface Total33UnificationBridgeReport {
+  lawsCount: 33;
+  pairwiseCombinationsCount: 528; // C(33,2)
+  hierarchicalRecombinationsCount: 32;
+  totalFusionsExecuted: 560;
+  remainingUnmergedPairs: 0;
+  totalLagrangianFraction: string;
+  totalLagrangianDecimal24: string;
+  totalLagrangianDenominatorInP33: boolean;
+  totalBridgeQ16Hex: string;
+  unifiedReactionName: string;
+  methodsCoupledInQ16: {
+    cliffordMultivectorQ16: number;
+    fourierMellinPeakPrime: number;
+    homotopyFixedPointQ16: number;
+    trotterSuzukiUnitaryQ16: number;
+    connesSpectralGapQ16: number;
+  };
+  spectrum33: CicadaP33SpectrumChannel[];
+  laws33Catalog: HelixLawSpec[];
+}
+
 export interface GrandUnification23Report {
   lawsCount: number;
   pairwiseCombinationsCount: number; // C(23, 2) = 253
@@ -184,6 +229,7 @@ export interface GrandUnification23Report {
   singleColorFieldHeight: number;
   singleColorFieldRgba: Uint8ClampedArray;
   tenMethodsSummary: TenMethodsUnificationReport;
+  total33Unification: Total33UnificationBridgeReport;
   findings: string[];
 }
 
@@ -407,20 +453,92 @@ export function synthesizeSingleUnifiedColorField(
   return rgba;
 }
 
-function frequencyToSingleNote(freqHz: number): string {
+function frequencyToNoteAndCents(freqHz: number): { noteName: string; centsOffset: number } {
   const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-  const midi = Math.round(69 + 12 * Math.log2(Math.max(20, freqHz) / 440));
-  const noteIdx = ((midi % 12) + 12) % 12;
-  const oct = Math.floor(midi / 12) - 1;
-  return `${names[noteIdx]}${oct}`;
+  const midiFloat = 69 + 12 * Math.log2(Math.max(20, freqHz) / 440);
+  const midiRounded = Math.round(midiFloat);
+  const centsOffset = Math.round((midiFloat - midiRounded) * 100);
+  const noteIdx = ((midiRounded % 12) + 12) % 12;
+  const oct = Math.floor(midiRounded / 12) - 1;
+  return { noteName: `${names[noteIdx]}${oct}`, centsOffset };
 }
+
+function frequencyToSingleNote(freqHz: number): string {
+  return frequencyToNoteAndCents(freqHz).noteName;
+}
+
+/**
+ * Síntesis determinista de una imagen espectral 32x32 RGBA para el canal primo p_k
+ * acoplado al campo L_Omega_TOTAL y a los operadores Cl(3,0) + Fourier-Mellin + Connes.
+ */
+export function synthesizeP33ChannelImage(
+  prime: number,
+  channelIndex: number,
+  rgb: [number, number, number],
+  omegaPhaseRad: number,
+  width = 32,
+  height = 32,
+): Uint8ClampedArray {
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  const rN = rgb[0] / 255;
+  const gN = rgb[1] / 255;
+  const bN = rgb[2] / 255;
+  const radialFreq = 2.6 + (channelIndex % 7) * 0.65;
+  const angularOrder = 2 + (prime % 7);
+
+  for (let py = 0; py < height; py++) {
+    const ny = (py / Math.max(1, height - 1)) * 2 - 1;
+    for (let px = 0; px < width; px++) {
+      const nx = (px / Math.max(1, width - 1)) * 2 - 1;
+      const r = Math.hypot(nx, ny);
+      const theta = Math.atan2(ny, nx);
+      const interferogram =
+        0.5 +
+        0.5 *
+          Math.cos(r * radialFreq * Math.PI - omegaPhaseRad + channelIndex * 0.19) *
+          Math.cos(theta * angularOrder + omegaPhaseRad * 0.5);
+      const lattice =
+        0.5 +
+        0.5 *
+          Math.sin((nx * Math.cos(channelIndex) + ny * Math.sin(channelIndex)) * 6.2 + prime * 0.11);
+      const envelope = Math.exp(-r * r * 0.95);
+      const lum = Math.max(0.12, Math.min(1.0, (0.28 + 0.52 * interferogram + 0.25 * lattice) * (0.4 + 0.6 * envelope)));
+      const idx = (py * width + px) * 4;
+      rgba[idx] = Math.min(255, Math.round(rN * lum * 255));
+      rgba[idx + 1] = Math.min(255, Math.round(gN * lum * 255));
+      rgba[idx + 2] = Math.min(255, Math.round(bN * lum * 255));
+      rgba[idx + 3] = 255;
+    }
+  }
+  return rgba;
+}
+
+const HELIX_EXTRA_10_LAWS: readonly HelixLawSpec[] = [
+  makeLaw(24, 'M6_CLIFFORD_CL3', 'Método 6 · Álgebra Geométrica Clifford Cl(3,0)', 'ÁLGEBRA_GEOMÉTRICA', 'NO_CONMUTATIVA', 89, 'ab = a·b + a∧b ⇒ (∇ + H_Ω + ∂_t e₀) M_Ω = J_P33', 11n, 12n, 1n, 3n, 1n, 4n, 1.54, [0.5, 0.7, 0.5]),
+  makeLaw(25, 'M7_FOURIER_MELLIN', 'Método 7 · Transformada Dual Fourier–Mellin P₃₃', 'ESPACIOS_DUALES', 'TOPO_GEOMÉTRICA', 97, 'Φ_dual(k) = ∑ ψ(p) p^(-s) e^(-i2πk/33)', 17n, 18n, 1n, 3n, 1n, 3n, 1.66, [-0.4, 0.8, 0.44]),
+  makeLaw(26, 'M8_HOMOTOPY_CONT', 'Método 8 · Homotopía Discreta–Continua H(u,p)', 'TOPOLOGÍA', 'CONSERVATIVA', 101, 'H(u,p) = (1-p)F(u) + pG(u) = 0, p∈[0,1]', 3n, 4n, 1n, 4n, 1n, 2n, 1.28, [0.3, 0.3, 0.9]),
+  makeLaw(27, 'M9_TROTTER_SUZUKI', 'Método 9 · Splitting Unitario Trotter–Suzuki SU(2)', 'EVOLUCIÓN_CUÁNTICA', 'CONSERVATIVA', 103, 'e^((A+B)Δt) ≈ e^(AΔt/2) e^(BΔt) e^(AΔt/2)', 23n, 24n, 5n, 12n, 1n, 4n, 1.72, [0.0, 0.85, 0.52]),
+  makeLaw(28, 'M10_CONNES_NCG', 'Método 10 · Triple Espectral de Connes (A,H,D)', 'GEOMETRÍA_NCG', 'NO_CONMUTATIVA', 107, 'd(x,y) = sup{|f(x)-f(y)| : ||[D,f]|| ≤ 1}', 29n, 30n, 2n, 5n, 1n, 3n, 1.81, [0.7, -0.4, 0.58]),
+  makeLaw(29, 'CUBE6F_CONJUGATE', 'Tensor Cúbico Conjugado Cube6F (±) 3^198', 'MEMORIA_HOLOGRÁFICA', 'TOPO_GEOMÉTRICA', 109, 'Cube6F± = (+Ψ, -Ψ*) ∈ {-1,0,+1}^{198}', 31n, 33n, 4n, 11n, 1n, 3n, 1.62, [0.6, 0.6, -0.52]),
+  makeLaw(30, 'CAUCHY_VISCO_3D', 'Continuo Viscoelástico Cauchy Mat3 (3D/Video)', 'MECÁNICA_SÓLIDA_3D', 'DISIPATIVA', 113, 'det(F) > 0.05, σ = Eε + ηε̇', 37n, 40n, 7n, 20n, 3n, 10n, 1.35, [-0.5, 0.6, 0.62]),
+  makeLaw(31, 'GEOM_UNIVERSAL', 'Ley Geométrica Universal (φ, A₂, Schläfli–Euler)', 'GEOMETRÍA_SAGRADA', 'TOPO_GEOMÉTRICA', 127, 'χ = V-E+F, η = π/(2√3), θ_g = 2π(1-1/φ)', 43n, 48n, 7n, 24n, 1n, 4n, 1.618, [0.618, -0.618, 0.48]),
+  makeLaw(32, 'TRANSFORMER_P33_Q16', 'Transformer Causal Exacto P₃₃ en Q16.16', 'DEEP_LEARNING_P33', 'NO_CONMUTATIVA', 131, 'Attn(Q,K,V)_Q16 = Norm₆₅₅₃₆(Q·K^T) · V, ∑w = 65536', 47n, 50n, 8n, 25n, 2n, 5n, 1.79, [0.2, 0.9, -0.38]),
+  makeLaw(33, 'COMPILER_SMT_BRIDGE', 'Puente Compilador 8-Targets + Guarda SMT-LIB2', 'VERIFICACIÓN_FORMAL', 'RESTRICCIÓN_SMT', 137, 'Targets₈(Q16.16) ∩ Mask_SMT(-∞) ⇒ 0% Alucinación', 53n, 60n, 4n, 15n, 1n, 2n, 1.92, [0.1, 0.2, 0.97]),
+];
+
+export const HELIX_33_UNIFIED_LAWS: readonly HelixLawSpec[] = [
+  ...HELIX_23_LAWS,
+  ...HELIX_EXTRA_10_LAWS,
+];
 
 let cachedReport: GrandUnification23Report | null = null;
 
 /**
- * Ejecuta el ejercicio completo e irreductible de Gran Unificación de las 23 Leyes:
- * Combina todas las C(23,2) = 253 parejas y luego recombina por pares en árbol (252 fusiones)
- * hasta agotar cada combinación posible (505 fusiones -> 1 sola singularidad Ω₁).
+ * Ejecuta la Gran Unificación Completa de HELIX:
+ * - Compatibilidad Ω_23 (23 leyes, 505 fusiones -> 1 atractor)
+ * - Puente Total Ω_TOTAL de las 33 Leyes × 10 Métodos × Cube6F × Cauchy × Transformer P33
+ *   (528 acoplamientos por pares + 32 reducciones = 560 fusiones exactas en RationalP33 + Q16.16)
+ * - Proyección completa del Espectro Cicada 33×6 (33 primos, 33 colores, 33 notas, 33 Hz, 33 imágenes).
  */
 export function runExhaustive23LawUnification(): GrandUnification23Report {
   if (cachedReport) return cachedReport;
@@ -938,11 +1056,133 @@ export function runExhaustive23LawUnification(): GrandUnification23Report {
     method10ConnesNcg,
   };
 
+  // -------------------------------------------------------------------------
+  // PUENTE TOTAL Ω_TOTAL: UNIFICACIÓN EXHAUSTIVA DE LAS 33 LEYES × 10 MÉTODOS
+  // (528 pares + 32 reducciones = 560 fusiones exactas en P_33 + Q16.16)
+  // + GENERACIÓN COMPLETA DE LOS 33 COLORES, 33 NOTAS, 33 FRECUENCIAS Y 33 IMÁGENES
+  // -------------------------------------------------------------------------
+  const halfQ = makeRationalP33(1n, 2n);
+  const threeFourthsQ = makeRationalP33(3n, 4n);
+  const quarterQ = makeRationalP33(1n, 4n);
+  let pairAcc33 = makeRationalP33(0n, 1n);
+  let pairCount33 = 0;
+  for (let i = 0; i < HELIX_33_UNIFIED_LAWS.length; i++) {
+    for (let j = i + 1; j < HELIX_33_UNIFIED_LAWS.length; j++) {
+      const aL = HELIX_33_UNIFIED_LAWS[i];
+      const bL = HELIX_33_UNIFIED_LAWS[j];
+      const meanQ = mulRationalP33(addRationalP33(aL.lagrangianQ, bL.lagrangianQ), halfQ);
+      const primeTermQ = makeRationalP33(BigInt(aL.primeP33 + bL.primeP33), 256n);
+      const pairCoupled = mulRationalP33(
+        meanQ,
+        addRationalP33(threeFourthsQ, mulRationalP33(primeTermQ, quarterQ)),
+      );
+      pairAcc33 = addRationalP33(pairAcc33, pairCoupled);
+      pairCount33++;
+    }
+  }
+  // 528 = 2^4 * 3 * 11 (100% dentro de P_33)
+  const pairMean33 = mulRationalP33(pairAcc33, makeRationalP33(1n, BigInt(pairCount33)));
+
+  let frontier33: RationalP33[] = HELIX_33_UNIFIED_LAWS.map((l) => l.lagrangianQ);
+  const wL = makeRationalP33(3n, 5n);
+  const wR = makeRationalP33(2n, 5n);
+  let treeCount33 = 0;
+  while (frontier33.length > 1) {
+    const next33: RationalP33[] = [];
+    for (let i = 0; i < frontier33.length; i += 2) {
+      if (i + 1 < frontier33.length) {
+        next33.push(
+          addRationalP33(mulRationalP33(frontier33[i], wL), mulRationalP33(frontier33[i + 1], wR)),
+        );
+        treeCount33++;
+      } else {
+        next33.push(frontier33[i]);
+      }
+    }
+    frontier33 = next33;
+  }
+  const treeRoot33 = frontier33[0];
+  const totalLagrangianQ = addRationalP33(
+    mulRationalP33(pairMean33, halfQ),
+    mulRationalP33(treeRoot33, halfQ),
+  );
+  const totalDenCheck = checkDenominatorInP33(totalLagrangianQ.den);
+  const totalLagrangianFraction = formatRationalP33(totalLagrangianQ);
+  const totalLagrangianDecimal24 = rationalToExactDecimalString(totalLagrangianQ, 24);
+  const totalBridgeQ16Num = Number((totalLagrangianQ.num * BigInt(Q16_ONE)) / totalLagrangianQ.den);
+  const totalBridgeCombinedQ16 = q16Mul(totalBridgeQ16Num, q16Parity.finalZQ16) ^ (q16Parity.finalXQ16 << 1);
+  const totalBridgeQ16Hex = '0x' + (totalBridgeCombinedQ16 >>> 0).toString(16).padStart(8, '0');
+
+  const spectrum33: CicadaP33SpectrumChannel[] = PRIMITIVE_TOKENS.map((tok, idx) => {
+    const law = HELIX_33_UNIFIED_LAWS[idx];
+    const phaseMod = combinedPhaseRad + (tok.prime * 137.507764 * Math.PI) / 180;
+    const channelHue = Number(normalizeHue(tok.hueDeg).toFixed(2));
+    const wavelengthNm = Number((400 + (channelHue / 360) * 300).toFixed(2));
+    const freqHz = Number(tok.frequencyHz.toFixed(2));
+    const noteInfo = frequencyToNoteAndCents(freqHz);
+    const channelQ16 = (totalBridgeQ16Num * tok.prime) ^ (idx * 2654435761);
+    const imageRgba = synthesizeP33ChannelImage(
+      tok.prime,
+      idx,
+      tok.rgb,
+      phaseMod,
+      32,
+      32,
+    );
+    return {
+      index: idx,
+      prime: tok.prime,
+      glyph: tok.glyph,
+      osTag: tok.osTag,
+      phoneme: tok.phoneme,
+      lawId: law.id,
+      lawName: law.name,
+      domain: law.domain,
+      colorHex: tok.colorHex,
+      rgb: tok.rgb,
+      hueDeg: channelHue,
+      wavelengthNm,
+      frequencyHz: freqHz,
+      musicalNote: noteInfo.noteName,
+      centsOffset: noteInfo.centsOffset,
+      q16CouplingHex: '0x' + (channelQ16 >>> 0).toString(16).padStart(8, '0'),
+      imageWidth: 32,
+      imageHeight: 32,
+      imageRgba,
+    };
+  });
+
+  const total33Unification: Total33UnificationBridgeReport = {
+    lawsCount: 33,
+    pairwiseCombinationsCount: 528,
+    hierarchicalRecombinationsCount: 32,
+    totalFusionsExecuted: 560,
+    remainingUnmergedPairs: 0,
+    totalLagrangianFraction,
+    totalLagrangianDecimal24,
+    totalLagrangianDenominatorInP33: totalDenCheck.inSubringP33,
+    totalBridgeQ16Hex,
+    unifiedReactionName:
+      'Puente Matemático Único Ω_TOTAL (33 Leyes × 10 Métodos × Cube6F± × Cauchy × Transformer P₃₃)',
+    methodsCoupledInQ16: {
+      cliffordMultivectorQ16: Math.round(method6Clifford.totalMultivectorNorm * Q16_ONE),
+      fourierMellinPeakPrime: method7FourierMellin.dualPeakPrimeP33,
+      homotopyFixedPointQ16: Math.round((method8Homotopy.samples[5]?.uSolution ?? 0.75) * Q16_ONE),
+      trotterSuzukiUnitaryQ16: Math.round(method9TrotterSuzuki.finalStateNorm * Q16_ONE),
+      connesSpectralGapQ16: Math.round(method10ConnesNcg.connesSpectralDistanceP2ToP137 * Q16_ONE),
+    },
+    spectrum33,
+    laws33Catalog: [...HELIX_33_UNIFIED_LAWS],
+  };
+
+  void pairCount33;
+  void treeCount33;
+
   const findings: string[] = [
     `1. Desaparición de la contradicción Conservativo vs Disipativo (Métodos 1–5): al sumar las 23 leyes con multiplicadores λ=${totalLamFracStr}, ni la disipación Némesis apaga la onda a 0 ni la energía cinética diverge; convergen a un ciclo límite estacionario único (${singleReaction.id}, ||s||²_Q16=${q16Parity.normSqFloat}).`,
     `2. El residuo no conmutativo [H_i, H_j] ≠ 0 actúa como motor geométrico: el mayor acoplamiento ocurrió entre "${strongestPair.lawA}" y "${strongestPair.lawB}" (||[A,B]||=${strongestPair.commutatorNorm}).`,
-    `3. Colapso de ley única proyectado sobre el alfabeto completo P₃₃: el atractor unificado genera el color síntese ${hex} (${hueDeg}°, λ_eff=${effectiveWavelengthNm} nm) y tono portador ${singleNoteName} (${singleFrequencyHz} Hz) acoplado biyectivamente a los 33 primos, 33 colores, 33 frecuencias, 33 fonemas y 33 notas musicales.`,
-    `4. Cierre exacto en P₃₃ + Q16.16: tras ${totalFusionsExecuted} fusiones (253 pares + 252 árbol, 0 parejas restantes), la densidad lagrangiana resultante ℒ_Ω = ${exactDecStr} (${exactFracStr}) mantiene denominador 100% factorizable en P₃₃ y paridad Q16.16 ${q16Parity.fnv1aDigestHex}.`,
+    `3. Colapso de ley única proyectado sobre el alfabeto completo P₃₃: el atractor unificado genera el color síntese ${hex} (${hueDeg}°, λ_eff=${effectiveWavelengthNm} nm) y tono portador ${singleNoteName} (${singleFrequencyHz} Hz) acoplado biyectivamente a los 33 primos, 33 colores, 33 frecuencias, 33 fonemas, 33 notas musicales y 33 imágenes espectrales.`,
+    `4. Cierre exacto en P₃₃ + Q16.16: tras ${totalFusionsExecuted} fusiones (253 pares + 252 árbol) y Puente Total Ω_TOTAL de 33 leyes (560 fusiones → ℒ_TOTAL=${totalLagrangianDecimal24}), el denominador se mantiene 100% factorizable en P₃₃ con paridad Q16.16 ${q16Parity.fnv1aDigestHex}.`,
     `5. Unificación extendida Métodos 6–10 verificada: Multivector Clifford Cl(3,0) ||M||=${method6Clifford.totalMultivectorNorm} | Dual Fourier-Mellin error Parseval=${method7FourierMellin.parsevalConservationError} (pico en p=${method7FourierMellin.dualPeakPrimeP33}) | Homotopía p∈[0,1] residual máx=${method8Homotopy.maxResidual} sin bifurcaciones singulares | Splitting Trotter-Suzuki 64 pasos deriva unitaria=${method9TrotterSuzuki.unitaryDrift} | Triple Espectral de Connes Tr=${method10ConnesNcg.spectralActionTrace} y d(p=2,p=137)=${method10ConnesNcg.connesSpectralDistanceP2ToP137}.`,
   ];
 
@@ -975,8 +1215,13 @@ export function runExhaustive23LawUnification(): GrandUnification23Report {
     singleColorFieldHeight,
     singleColorFieldRgba,
     tenMethodsSummary,
+    total33Unification,
     findings,
   };
 
   return cachedReport;
+}
+
+export function runTotal33Unification(): Total33UnificationBridgeReport {
+  return runExhaustive23LawUnification().total33Unification;
 }

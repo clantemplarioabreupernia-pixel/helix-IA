@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Aperture,
   Box,
   Code2,
   Cpu,
@@ -28,6 +29,7 @@ import {
   Tv,
   Video,
 } from 'lucide-react';
+import { CicadaP33SpectrumAtlas } from './CicadaP33SpectrumAtlas';
 import {
   CubeRingLatticeCanvas,
   CubeRingNodeView,
@@ -66,6 +68,7 @@ import { playFrequencySequence } from '../utils/audio';
 
 type ArtifactTab =
   | 'architect'
+  | 'spectrum_33'
   | 'cube_ring'
   | 'video'
   | 'image'
@@ -137,8 +140,8 @@ export function HelixGlassAiStudio({
       id: 'welcome-helix-seed',
       role: 'assistant',
       text:
-        'Bienvenido a la Semilla HELIX (Arquitectura Neuro-Simbólica Abierta). Puedes dialogar aquí en lenguaje natural para diseñar sistemas de ingeniería, física, química, audio DSP, gráficos 3D o controladores embebidos Q16.16.\n\nCada propuesta se factoriza sobre los 33 primos (P₃₃), consulta la biblioteca persistente del Anillo Geodésico Cube6F (±) y pasa por la aduana SMT antes de compilar.',
-      formula: 'ℒ_Ω = 43225611091/86625000000 · Cl(3,0) + FM + H(u,p) + TS + Connes(A,H,D)',
+        'Bienvenido a la Semilla HELIX (Arquitectura Neuro-Simbólica Abierta). Puedes dialogar aquí en lenguaje natural para diseñar sistemas de ingeniería, física, química, audio DSP, gráficos 3D o controladores embebidos Q16.16.\n\nLas 33 leyes, los Métodos 1–10, Cube6F (±), Cauchy Mat3 y el Transformer exacto en Int32 Q16.16 convergen en el puente único Ω_TOTAL (560 fusiones), proyectando el espectro completo P₃₃ (33 primos, 33 colores, 33 notas, 33 frecuencias Hz y 33 imágenes deterministas).',
+      formula: 'Ω_TOTAL: ℒ = 1336631486848717/3122380800000000 · 560 fusiones P₃₃ · Int32 Q16.16 (0 Float32)',
       followUpQuestions: [
         'Diseña un sintetizador Audio DSP determinista en C99 a 432 Hz',
         'Calcula un motor 3D con deformación Cauchy y raycasting LiDAR Cube6F',
@@ -146,7 +149,7 @@ export function HelixGlassAiStudio({
       ],
       smtStatus: 'PROVEN_SAT',
       primes: [2, 3, 7, 13, 37, 137],
-      sourceLabel: 'Semilla Autónoma HELIX · SMT PROVEN_SAT',
+      sourceLabel: 'Semilla Autónoma HELIX · Puente Ω_TOTAL',
     },
   ]);
 
@@ -890,10 +893,10 @@ export function HelixGlassAiStudio({
             </div>
           </div>
 
-          {/* Métodos Matemáticos (6–10 + Ω₁) */}
+          {/* Puente Matemático Único Ω_TOTAL + Lentes 6–10 */}
           <div>
             <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-              Núcleos Matemáticos (6–10 + Ω₁)
+              Puente Matemático Único (Ω_TOTAL)
             </div>
             <div className="space-y-1">
               {HELIX_MATH_METHODS.map((m) => {
@@ -960,8 +963,16 @@ export function HelixGlassAiStudio({
                   Semilla HELIX · {activeMethodMeta.title}
                 </span>
               </div>
-              <span className="font-mono text-[11px] text-emerald-400">
+              <span className="font-mono text-[11px] text-emerald-400 tabular-nums">
                 {liveSyncedArtifact.smtStatus} · P₃₃=[{liveSyncedArtifact.primes.join(',')}]
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-slate-400 tabular-nums">
+              <span>
+                Ω_TOTAL ℒ={liveSyncedArtifact.unification.total33Unification.totalLagrangianFraction} ({liveSyncedArtifact.unification.total33Unification.totalFusionsExecuted} fusiones · Int32 Q16.16 · 0 Float32)
+              </span>
+              <span className="text-sky-300">
+                33 Primos · 33 Colores · 33 Notas · 33 Hz · 33 Imágenes
               </span>
             </div>
           </div>
@@ -970,6 +981,7 @@ export function HelixGlassAiStudio({
           <div className="mt-3 flex flex-wrap items-center gap-1.5">
             {[
               { id: 'architect' as const, label: 'Arquitecto IA', icon: MessageSquare },
+              { id: 'spectrum_33' as const, label: 'Espectro 33×', icon: Aperture },
               { id: 'cube_ring' as const, label: 'Anillo 3D Cube6F ±', icon: Box },
               { id: 'video' as const, label: 'Video Cinema', icon: Video },
               { id: 'image' as const, label: 'Imagen 512²', icon: ImageIcon },
@@ -999,6 +1011,12 @@ export function HelixGlassAiStudio({
 
           {/* Viewport según pestaña */}
           <div className="mt-4">
+            {activeTab === 'spectrum_33' && (
+              <CicadaP33SpectrumAtlas
+                bridge={liveSyncedArtifact.unification.total33Unification}
+              />
+            )}
+
             {activeTab === 'architect' && (
               <div className="space-y-3">
                 <div className="max-h-[420px] space-y-3 overflow-y-auto pr-1">

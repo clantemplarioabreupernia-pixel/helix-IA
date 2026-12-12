@@ -226,7 +226,7 @@ export default function App() {
           <span className="truncate text-xs font-medium text-sky-200/80 sm:text-sm">
             {activeModuleMeta
               ? activeModuleMeta.label
-              : 'Estudio Glasmórfico Sin-HTML · Video, Imagen, Música & Código P₃₃'}
+              : 'Semilla HELIX — Arquitectura Neuro-Simbólica Abierta · Anillo Cube6F (±) & Media P₃₃'}
           </span>
         </div>
 

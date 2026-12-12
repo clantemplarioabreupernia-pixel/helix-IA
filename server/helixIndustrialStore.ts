@@ -2,6 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  encodePrimesToConjugateCube,
+  HelixSeedProfileId,
+} from '../src/utils/helixCube6F';
 
 export type OperatorRole = 'admin' | 'operator' | 'auditor';
 
@@ -44,6 +48,25 @@ export interface PersistentIoDispatchRecord {
   roundtripVerified: boolean;
   latencyMs: number;
   operatorName: string;
+  createdAt: string;
+}
+
+export interface PersistentCubeRingRecord {
+  id: number;
+  nodeId: string;
+  label: string;
+  domainProfile: HelixSeedProfileId;
+  summary: string;
+  primes: number[];
+  posFacesHex: [string, string, string, string, string, string];
+  negFacesHex: [string, string, string, string, string, string];
+  activePositiveBits: number;
+  activeNegativeBits: number;
+  godelSignature: string;
+  cidSha256: string;
+  prevCidSha256: string;
+  helixScript: string;
+  smtStatus: 'PROVEN_SAT' | 'SMT_REJECTED';
   createdAt: string;
 }
 
@@ -105,6 +128,25 @@ db.exec(`
     roundtrip_verified INTEGER NOT NULL,
     latency_ms REAL NOT NULL,
     operator_name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS cube_ring_memory (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    node_id TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL,
+    domain_profile TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    primes_json TEXT NOT NULL,
+    pos_faces_hex_json TEXT NOT NULL,
+    neg_faces_hex_json TEXT NOT NULL,
+    active_pos_bits INTEGER NOT NULL,
+    active_neg_bits INTEGER NOT NULL,
+    godel_signature TEXT NOT NULL,
+    cid_sha256 TEXT NOT NULL,
+    prev_cid TEXT NOT NULL,
+    helix_script TEXT NOT NULL,
+    smt_status TEXT NOT NULL,
     created_at TEXT NOT NULL
   );
 `);
@@ -625,4 +667,276 @@ export function listIoDispatches(limit = 30): PersistentIoDispatchRecord[] {
     operatorName: r.operator_name,
     createdAt: r.created_at,
   }));
+}
+
+// ============================================================================
+// ANILLO GEODÉSICO DE CELDAS CÚBICAS (CUBE6F ±) EN SQLITE PERSISTENTE
+// ============================================================================
+
+interface RawCubeRingRow {
+  id: number;
+  node_id: string;
+  label: string;
+  domain_profile: string;
+  summary: string;
+  primes_json: string;
+  pos_faces_hex_json: string;
+  neg_faces_hex_json: string;
+  active_pos_bits: number;
+  active_neg_bits: number;
+  godel_signature: string;
+  cid_sha256: string;
+  prev_cid: string;
+  helix_script: string;
+  smt_status: string;
+  created_at: string;
+}
+
+function hydrateCubeRingRow(row: RawCubeRingRow): PersistentCubeRingRecord {
+  const posArr = JSON.parse(row.pos_faces_hex_json) as string[];
+  const negArr = JSON.parse(row.neg_faces_hex_json) as string[];
+  const profile = (
+    ['SEED_MASTER', 'AUDIO_DSP', 'GAME_RENDER_3D', 'EMBEDDED_CONTROL'].includes(row.domain_profile)
+      ? row.domain_profile
+      : 'SEED_MASTER'
+  ) as HelixSeedProfileId;
+
+  return {
+    id: Number(row.id),
+    nodeId: row.node_id,
+    label: row.label,
+    domainProfile: profile,
+    summary: row.summary,
+    primes: JSON.parse(row.primes_json) as number[],
+    posFacesHex: [
+      posArr[0] || '0',
+      posArr[1] || '0',
+      posArr[2] || '0',
+      posArr[3] || '0',
+      posArr[4] || '0',
+      posArr[5] || '0',
+    ],
+    negFacesHex: [
+      negArr[0] || '0',
+      negArr[1] || '0',
+      negArr[2] || '0',
+      negArr[3] || '0',
+      negArr[4] || '0',
+      negArr[5] || '0',
+    ],
+    activePositiveBits: Number(row.active_pos_bits),
+    activeNegativeBits: Number(row.active_neg_bits),
+    godelSignature: row.godel_signature,
+    cidSha256: row.cid_sha256,
+    prevCidSha256: row.prev_cid,
+    helixScript: row.helix_script,
+    smtStatus: row.smt_status === 'PROVEN_SAT' ? 'PROVEN_SAT' : 'SMT_REJECTED',
+    createdAt: row.created_at,
+  };
+}
+
+export function saveCubeRingNode(params: {
+  nodeId: string;
+  label: string;
+  domainProfile: HelixSeedProfileId;
+  summary: string;
+  primes: number[];
+  posFacesHex?: [string, string, string, string, string, string];
+  negFacesHex?: [string, string, string, string, string, string];
+  phasePolarity?: 1 | -1;
+  helixScript: string;
+  smtStatus: 'PROVEN_SAT' | 'SMT_REJECTED';
+}): PersistentCubeRingRecord {
+  const cleanNodeId =
+    params.nodeId.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64) ||
+    `cube_${Date.now().toString(36)}`;
+  const cleanLabel = params.label.trim().slice(0, 96) || cleanNodeId;
+  const cleanSummary = params.summary.trim().slice(0, 600);
+  const safePrimes = Array.from(new Set(params.primes.filter((p) => Number.isInteger(p) && p >= 2))).slice(0, 33);
+  const encoded = encodePrimesToConjugateCube(cleanNodeId, safePrimes, params.phasePolarity ?? 1);
+
+  const posFacesHex =
+    params.posFacesHex ??
+    ([
+      encoded.cube.faces33[0].toString(16),
+      encoded.cube.faces33[1].toString(16),
+      encoded.cube.faces33[2].toString(16),
+      encoded.cube.faces33[3].toString(16),
+      encoded.cube.faces33[4].toString(16),
+      encoded.cube.faces33[5].toString(16),
+    ] as [string, string, string, string, string, string]);
+
+  const negFacesHex =
+    params.negFacesHex ??
+    ([
+      encoded.negativeFaces33[0].toString(16),
+      encoded.negativeFaces33[1].toString(16),
+      encoded.negativeFaces33[2].toString(16),
+      encoded.negativeFaces33[3].toString(16),
+      encoded.negativeFaces33[4].toString(16),
+      encoded.negativeFaces33[5].toString(16),
+    ] as [string, string, string, string, string, string]);
+
+  const prevRow = db
+    .prepare(`SELECT cid_sha256 FROM cube_ring_memory ORDER BY id DESC LIMIT 1`)
+    .get() as { cid_sha256: string } | undefined;
+  const prevCid = prevRow?.cid_sha256 ?? '0'.repeat(64);
+  const now = new Date().toISOString();
+
+  db.prepare(
+    `INSERT INTO cube_ring_memory (
+      node_id, label, domain_profile, summary, primes_json,
+      pos_faces_hex_json, neg_faces_hex_json, active_pos_bits, active_neg_bits,
+      godel_signature, cid_sha256, prev_cid, helix_script, smt_status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(node_id) DO UPDATE SET
+      label = excluded.label,
+      domain_profile = excluded.domain_profile,
+      summary = excluded.summary,
+      primes_json = excluded.primes_json,
+      pos_faces_hex_json = excluded.pos_faces_hex_json,
+      neg_faces_hex_json = excluded.neg_faces_hex_json,
+      active_pos_bits = excluded.active_pos_bits,
+      active_neg_bits = excluded.active_neg_bits,
+      godel_signature = excluded.godel_signature,
+      cid_sha256 = excluded.cid_sha256,
+      helix_script = excluded.helix_script,
+      smt_status = excluded.smt_status,
+      created_at = excluded.created_at`,
+  ).run(
+    cleanNodeId,
+    cleanLabel,
+    params.domainProfile,
+    cleanSummary,
+    JSON.stringify(safePrimes),
+    JSON.stringify(posFacesHex),
+    JSON.stringify(negFacesHex),
+    encoded.activePositiveBits,
+    encoded.activeNegativeBits,
+    encoded.cube.godelSignature,
+    encoded.conjugateCidSha256,
+    prevCid,
+    params.helixScript,
+    params.smtStatus,
+    now,
+  );
+
+  const saved = db
+    .prepare(`SELECT * FROM cube_ring_memory WHERE node_id = ?`)
+    .get(cleanNodeId) as unknown as RawCubeRingRow;
+
+  return hydrateCubeRingRow(saved);
+}
+
+function ensureBaselineCubeRingSeeded(): void {
+  const cntRow = db.prepare(`SELECT COUNT(*) AS cnt FROM cube_ring_memory`).get() as { cnt: number };
+  if (Number(cntRow.cnt) > 0) return;
+
+  const baselines: Parameters<typeof saveCubeRingNode>[0][] = [
+    {
+      nodeId: 'cube_seed_master_omega1',
+      label: 'Núcleo Semilla Ω₁ (Clifford + Connes)',
+      domainProfile: 'SEED_MASTER',
+      summary:
+        'Celda raíz de la arquitectura neuro-simbólica HELIX: unificación lagrangiana de 23 leyes en subanillo P₃₃ con verificación SMT.',
+      primes: [2, 3, 7, 13, 37, 137],
+      phasePolarity: 1,
+      helixScript: [
+        'ᛇᚢ 1024',
+        'SOA_INIT 16',
+        'AGNT_NODE seed_master 37',
+        'LAGRANGE_STEP 0.016 0.50 0.50',
+        'GEOM_SEAL ICOSAHEDRON PHI_FIBONACCI 432',
+        'ᚳᛏ',
+      ].join('\n'),
+      smtStatus: 'PROVEN_SAT',
+    },
+    {
+      nodeId: 'cube_audio_dsp_formant33',
+      label: 'Subsistema Audio DSP (Formantes AFI + 432 Hz)',
+      domainProfile: 'AUDIO_DSP',
+      summary:
+        'Síntesis polifónica determinista en punto fijo Q16.16 acoplada al catálogo de 33 fonemas AFI (F₁, F₂, F₃).',
+      primes: [5, 11, 19, 41, 73, 109],
+      phasePolarity: 1,
+      helixScript: [
+        'ᛇᚢ 512',
+        'SOA_INIT 16',
+        'AGNT_NODE audio_dsp 41',
+        'FRAME_SEQ pcm_formant_synth',
+        'ᚳᛏ',
+      ].join('\n'),
+      smtStatus: 'PROVEN_SAT',
+    },
+    {
+      nodeId: 'cube_game_render_cauchy3d',
+      label: 'Motor 3D Cauchy + LiDAR Cube6F',
+      domainProfile: 'GAME_RENDER_3D',
+      summary:
+        'Pipeline Zero-GC de 28 B por partícula Pauli-SoA con deformación Cauchy-Kelvin-Voigt y raycasting LiDAR 6DoF.',
+      primes: [3, 17, 29, 53, 89, 127],
+      phasePolarity: -1,
+      helixScript: [
+        'ᛇᚢ 2048',
+        'SOA_INIT 32',
+        'CUBE_HEX render_lattice 3 17 29 53 89 127',
+        'LIDAR_SCAN 64',
+        'CAUCHY_MAT 1.05 0.02 0 0 0.98 0.01 0 0 1.02',
+        'ᚳᛏ',
+      ].join('\n'),
+      smtStatus: 'PROVEN_SAT',
+    },
+    {
+      nodeId: 'cube_embedded_q16_control',
+      label: 'Controlador Embebido Q16.16 / Telemetría',
+      domainProfile: 'EMBEDDED_CONTROL',
+      summary:
+        'Núcleo determinista bit-exacto (0x5af557af) para instrumentación industrial, finanzas exactas y runtime Rust/Go sin GC.',
+      primes: [2, 23, 31, 61, 97, 131],
+      phasePolarity: 1,
+      helixScript: [
+        'ᛇᚢ 256',
+        'SOA_INIT 8',
+        'AGNT_NODE ctrl_q16 31',
+        'LAGRANGE_STEP 0.016 0.25 0.75',
+        'ᚳᛏ',
+      ].join('\n'),
+      smtStatus: 'PROVEN_SAT',
+    },
+  ];
+
+  for (const b of baselines) {
+    saveCubeRingNode(b);
+  }
+}
+
+export function listCubeRingNodes(limit = 60): PersistentCubeRingRecord[] {
+  ensureBaselineCubeRingSeeded();
+  const rows = db
+    .prepare(`SELECT * FROM cube_ring_memory ORDER BY id ASC LIMIT ?`)
+    .all(Math.max(1, Math.min(200, limit))) as unknown as RawCubeRingRow[];
+  return rows.map(hydrateCubeRingRow);
+}
+
+export function findCubeRingNodesByPrimes(
+  targetPrimes: readonly number[],
+  topK = 3,
+): { record: PersistentCubeRingRecord; overlapCount: number; similarity: number }[] {
+  const all = listCubeRingNodes(200);
+  const targetSet = new Set(targetPrimes);
+  return all
+    .map((record) => {
+      let overlap = 0;
+      for (const p of record.primes) {
+        if (targetSet.has(p)) overlap++;
+      }
+      const denom = Math.max(1, new Set([...record.primes, ...targetPrimes]).size);
+      return {
+        record,
+        overlapCount: overlap,
+        similarity: Number((overlap / denom).toFixed(4)),
+      };
+    })
+    .sort((a, b) => b.similarity - a.similarity || b.overlapCount - a.overlapCount)
+    .slice(0, topK);
 }

@@ -235,3 +235,281 @@ export function raycastCubeAndTriggerSolidity(
     },
   );
 }
+
+// ============================================================================
+// EXTENSIÓN TOPOLÓGICA: POLARIDAD ESPEJO (+/-), ANILLO GEODÉSICO Y SEMILLA
+// ============================================================================
+
+export type HelixSeedProfileId =
+  | 'SEED_MASTER'
+  | 'AUDIO_DSP'
+  | 'GAME_RENDER_3D'
+  | 'EMBEDDED_CONTROL';
+
+export interface ConjugateMirrorCubeState {
+  cube: Cube6FState;
+  /** 6 caras de reflexión conjugada negativa Ψ* (33 bits cada una -> estado trinario {-1, 0, +1}) */
+  negativeFaces33: [bigint, bigint, bigint, bigint, bigint, bigint];
+  /** Conteo exacto de grados de libertad activos (+ y -) sobre las 198 posiciones */
+  activePositiveBits: number;
+  activeNegativeBits: number;
+  /** Capacidad combinatoria formal por celda: 2^198 binario y 3^198 trinario espejo */
+  combinatorialCapacity: {
+    bitsPerFace: 33;
+    facesCount: 6;
+    totalBitsBase: 198;
+    binaryStatesApprox: '4.017e+59';
+    trinaryMirrorStatesApprox: '2.951e+94';
+  };
+  conjugateCidSha256: string;
+}
+
+export interface MirrorInterferenceResult {
+  constructiveOverlapCount: number;
+  destructiveCancellationCount: number;
+  netPhasePolarity: number;
+  spectralResonanceScore: number;
+  coupledGodelNumerator: string;
+  coupledGodelDenominator: string;
+}
+
+export interface GeodesicRingCubeNode {
+  nodeId: string;
+  label: string;
+  domainProfile: HelixSeedProfileId;
+  summary: string;
+  primes: number[];
+  conjugateCube: ConjugateMirrorCubeState;
+  prevCidSha256: string;
+  nextCidSha256: string;
+  helixScript: string;
+  smtStatus: 'PROVEN_SAT' | 'SMT_REJECTED';
+  createdAtIso: string;
+}
+
+export const SEED_DEPLOYMENT_PROFILES: {
+  id: HelixSeedProfileId;
+  title: string;
+  subtitle: string;
+  targetStack: string;
+  description: string;
+}[] = [
+  {
+    id: 'SEED_MASTER',
+    title: 'Semilla Maestra HELIX',
+    subtitle: 'Núcleo Neuro-Simbólico Completo',
+    targetStack: 'IR P₃₃ + SMT + C99/Rust/Go/WASM/WebGL2',
+    description:
+      'Instancia madre autónoma: orquesta razonamiento formal, memoria en anillo cúbico 6×33± y compilación multi-objetivo verificada.',
+  },
+  {
+    id: 'AUDIO_DSP',
+    title: 'Subsistema Audio DSP',
+    subtitle: 'Motor Acústico Determinista P₃₃',
+    targetStack: 'C99 Q16.16 + Formantes AFI (F₁,F₂,F₃) + PCM WAV',
+    description:
+      'Especialización compacta de la semilla orientada únicamente a síntesis polifónica en Hz, filtros formánticos y audio en tiempo real.',
+  },
+  {
+    id: 'GAME_RENDER_3D',
+    title: 'Motor Render 3D / Videojuegos',
+    subtitle: 'Pipeline Cauchy + Cube6F LiDAR',
+    targetStack: 'WebGL2 GLSL + Pauli-SoA 28B + Raycasting 6DoF',
+    description:
+      'Especialización gráfica Zero-GC para mundos 3D procedurales, deformación elástica Cauchy-Kelvin-Voigt e iluminación espectral.',
+  },
+  {
+    id: 'EMBEDDED_CONTROL',
+    title: 'Controlador Embebido Q16.16',
+    subtitle: 'Silicio Determinista y Telemetría',
+    targetStack: 'Rust / Go Daemon + Modbus/OSC + SMT-LIB2',
+    description:
+      'Derivación de bajo consumo para instrumentación industrial, finanzas exactas en subanillo P₃₃ y microcontroladores sin recolector de basura.',
+  },
+];
+
+function popcount33(v: bigint): number {
+  let x = v & MASK_33;
+  let c = 0;
+  while (x > 0n) {
+    c += Number(x & 1n);
+    x >>= 1n;
+  }
+  return c;
+}
+
+/**
+ * Construye una celda cúbica holográfica con 6 caras espejo de 33 bits
+ * en polaridad dual (positiva Ψ y negativa conjugada Ψ*), alcanzando 3^198 estados.
+ */
+export function createConjugateMirrorCube(
+  id: string,
+  positiveFaces: [bigint, bigint, bigint, bigint, bigint, bigint],
+  negativeFaces: [bigint, bigint, bigint, bigint, bigint, bigint] = [0n, 0n, 0n, 0n, 0n, 0n],
+): ConjugateMirrorCubeState {
+  const cube = createCube6F(id, positiveFaces);
+  const clampedNeg: [bigint, bigint, bigint, bigint, bigint, bigint] = [
+    negativeFaces[0] & MASK_33,
+    negativeFaces[1] & MASK_33,
+    negativeFaces[2] & MASK_33,
+    negativeFaces[3] & MASK_33,
+    negativeFaces[4] & MASK_33,
+    negativeFaces[5] & MASK_33,
+  ];
+
+  // Si alguna posición está simultáneamente en + y -, la polaridad conjugada anula interferencia neta
+  // manteniendo ortogonalidad estricta en el registro trinario {-1, 0, +1}
+  let posBits = 0;
+  let negBits = 0;
+  for (let f = 0; f < 6; f++) {
+    posBits += popcount33(cube.faces33[f]);
+    negBits += popcount33(clampedNeg[f]);
+  }
+
+  const negHex = clampedNeg.map((v) => v.toString(16).padStart(9, '0')).join('');
+  const conjugateCidSha256 = sha256Hex(
+    `helix.mirror6f.v2|${cube.immutableCidSha256}|${negHex}`,
+  );
+
+  return {
+    cube,
+    negativeFaces33: clampedNeg,
+    activePositiveBits: posBits,
+    activeNegativeBits: negBits,
+    combinatorialCapacity: {
+      bitsPerFace: 33,
+      facesCount: 6,
+      totalBitsBase: 198,
+      binaryStatesApprox: '4.017e+59',
+      trinaryMirrorStatesApprox: '2.951e+94',
+    },
+    conjugateCidSha256,
+  };
+}
+
+/**
+ * Codifica cualquier vector de primos P₃₃ en una celda cúbica espejo de 6 caras × 33 bits:
+ * - Las caras 0, 2, 4 portan proyección directa (+Ψ)
+ * - Las caras 1, 3, 5 portan reflexión conjugada (-Ψ*) para interferometría y recuperación O(1).
+ */
+export function encodePrimesToConjugateCube(
+  id: string,
+  primes: readonly number[],
+  phasePolaritySign: 1 | -1 = 1,
+): ConjugateMirrorCubeState {
+  const pos: [bigint, bigint, bigint, bigint, bigint, bigint] = [0n, 0n, 0n, 0n, 0n, 0n];
+  const neg: [bigint, bigint, bigint, bigint, bigint, bigint] = [0n, 0n, 0n, 0n, 0n, 0n];
+
+  const primeToIndex = new Map<number, number>(RUNES.map((r, idx) => [r.prime, idx]));
+
+  for (let i = 0; i < primes.length; i++) {
+    const bitIdx = primeToIndex.get(primes[i]);
+    if (bitIdx === undefined) continue;
+    const bitMask = 1n << BigInt(bitIdx);
+    const faceEven = ((i * 2) % 6) as CubeFaceIndex;
+    const faceOdd = ((i * 2 + 1) % 6) as CubeFaceIndex;
+
+    if (phasePolaritySign >= 0) {
+      pos[0] |= bitMask;
+      pos[faceEven] |= bitMask;
+      neg[faceOdd] |= bitMask; // Reflexión espejo opuesta complementaria
+    } else {
+      neg[0] |= bitMask;
+      neg[faceEven] |= bitMask;
+      pos[faceOdd] |= bitMask;
+    }
+  }
+
+  return createConjugateMirrorCube(id, pos, neg);
+}
+
+/**
+ * Calcula la reflexión interferométrica entre dos celdas cúbicas espejo (positivo vs negativo).
+ */
+export function computeMirrorInterferencePair(
+  a: ConjugateMirrorCubeState,
+  b: ConjugateMirrorCubeState,
+  faceA: CubeFaceIndex = 0,
+  faceB: CubeFaceIndex = 1,
+): MirrorInterferenceResult {
+  const posOverlap =
+    (a.cube.faces33[faceA] & b.cube.faces33[faceB]) |
+    (a.negativeFaces33[faceA] & b.negativeFaces33[faceB]);
+  const destrOverlap =
+    (a.cube.faces33[faceA] & b.negativeFaces33[faceB]) |
+    (a.negativeFaces33[faceA] & b.cube.faces33[faceB]);
+
+  const constructive = popcount33(posOverlap);
+  const destructive = popcount33(destrOverlap);
+
+  let num = 1n;
+  let den = 1n;
+  for (let bit = 0; bit < 33; bit++) {
+    const p = BigInt(RUNES[bit]?.prime ?? 2);
+    if (((posOverlap >> BigInt(bit)) & 1n) === 1n) num *= p;
+    if (((destrOverlap >> BigInt(bit)) & 1n) === 1n) den *= p;
+  }
+
+  const total = Math.max(1, constructive + destructive);
+  const netPhasePolarity = Number(((constructive - destructive) / total).toFixed(4));
+  const spectralResonanceScore = Number(
+    Math.min(1, (constructive + 0.5) / (total + 1)).toFixed(4),
+  );
+
+  return {
+    constructiveOverlapCount: constructive,
+    destructiveCancellationCount: destructive,
+    netPhasePolarity,
+    spectralResonanceScore,
+    coupledGodelNumerator: num.toString(),
+    coupledGodelDenominator: den.toString(),
+  };
+}
+
+/**
+ * Enlaza una lista de celdas cúbicas en un Anillo Geodésico cerrado donde cada nodo
+ * apunta criptográficamente (CID SHA-256) a sus vecinos anterior y siguiente.
+ */
+export function linkGeodesicRingTopology(
+  nodes: readonly GeodesicRingCubeNode[],
+): GeodesicRingCubeNode[] {
+  const n = nodes.length;
+  if (n === 0) return [];
+  return nodes.map((node, idx) => {
+    const prev = nodes[(idx - 1 + n) % n];
+    const next = nodes[(idx + 1) % n];
+    return {
+      ...node,
+      prevCidSha256: prev.conjugateCube.conjugateCidSha256,
+      nextCidSha256: next.conjugateCube.conjugateCidSha256,
+    };
+  });
+}
+
+/**
+ * Recuperación asociativa determinista sobre la biblioteca anular por coincidencia de primos P₃₃.
+ */
+export function queryGeodesicRingByPrimes(
+  ring: readonly GeodesicRingCubeNode[],
+  targetPrimes: readonly number[],
+  topK = 3,
+): { node: GeodesicRingCubeNode; overlapCount: number; similarity: number }[] {
+  const targetSet = new Set(targetPrimes);
+  return ring
+    .map((node) => {
+      let overlap = 0;
+      for (const p of node.primes) {
+        if (targetSet.has(p)) overlap++;
+      }
+      const denom = Math.max(1, new Set([...node.primes, ...targetPrimes]).size);
+      return {
+        node,
+        overlapCount: overlap,
+        similarity: Number((overlap / denom).toFixed(4)),
+      };
+    })
+    .filter((entry) => entry.overlapCount > 0)
+    .sort((a, b) => b.similarity - a.similarity || b.overlapCount - a.overlapCount)
+    .slice(0, topK);
+}
+

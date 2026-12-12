@@ -5,12 +5,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Box,
   Code2,
   Cpu,
+  Database,
   Download,
   Film,
   Image as ImageIcon,
   Layers,
+  MessageSquare,
   Mic,
   MicOff,
   Minimize2,
@@ -26,9 +29,17 @@ import {
   Video,
 } from 'lucide-react';
 import {
+  CubeRingLatticeCanvas,
+  CubeRingNodeView,
+} from './CubeRingLatticeCanvas';
+import {
   AvatarFormantTensionInput,
   HolographicAvatarCanvas,
 } from './HolographicAvatarCanvas';
+import {
+  buildSeedProfileSpecialization,
+  SeedSpecializationBundle,
+} from '../utils/helixArchitectEngine';
 import {
   extractFormantsFromPcmSpectrum,
   LiveFormantMatchResult,
@@ -36,6 +47,10 @@ import {
   ORYGEN_LUT_PRESETS,
   P33_PHONEME_FORMANT_TABLE,
 } from '../utils/helixCinemaPipeline';
+import {
+  HelixSeedProfileId,
+  SEED_DEPLOYMENT_PROFILES,
+} from '../utils/helixCube6F';
 import {
   buildHelixMediaArtifact,
   HELIX_MATH_METHODS,
@@ -49,8 +64,30 @@ import {
 import { buildAvatarBlendState, AvatarFacialExpression } from '../utils/helixP33MultimodalSim';
 import { playFrequencySequence } from '../utils/audio';
 
-type ArtifactTab = 'video' | 'image' | 'music' | 'zero_html_ui' | 'code';
+type ArtifactTab =
+  | 'architect'
+  | 'cube_ring'
+  | 'video'
+  | 'image'
+  | 'music'
+  | 'zero_html_ui'
+  | 'code';
+
+type PromptMode = 'architect' | HelixMediaModality;
 type TargetLang = 'helix' | 'c99' | 'rust' | 'go' | 'python' | 'wasm' | 'webgl2';
+
+interface ChatTurnItem {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  formula?: string;
+  followUpQuestions?: string[];
+  smtStatus?: 'PROVEN_SAT' | 'SMT_REJECTED';
+  primes?: number[];
+  matchedCubes?: { nodeId: string; label: string; similarity: number; primes: number[] }[];
+  specialization?: SeedSpecializationBundle;
+  sourceLabel?: string;
+}
 
 interface HelixGlassAiStudioProps {
   initialTvMode?: boolean;
@@ -64,10 +101,13 @@ export function HelixGlassAiStudio({
   onOpenModule,
 }: HelixGlassAiStudioProps) {
   const [prompt, setPrompt] = useState(
-    'Crear secuencia cinematográfica, imagen espectral y música polifónica a 432 Hz usando Álgebra de Clifford y Fourier–Mellin sobre los 33 primos',
+    'Diseña un controlador de audio DSP y síntesis polifónica a 432 Hz en subanillo P₃₃ con verificación SMT y exportación C99.',
   );
+  const [promptMode, setPromptMode] = useState<PromptMode>('architect');
   const [methodId, setMethodId] = useState<HelixMathMethodId>('omega_unified');
-  const [modality, setModality] = useState<HelixMediaModality>('multimodal');
+  const [seedProfile, setSeedProfile] = useState<HelixSeedProfileId>('SEED_MASTER');
+  const [autoSaveCube, setAutoSaveCube] = useState(true);
+
   const [homotopyP, setHomotopyP] = useState(0.5);
   const [trotterSteps, setTrotterSteps] = useState(64);
   const [durationSec, setDurationSec] = useState(4);
@@ -75,7 +115,7 @@ export function HelixGlassAiStudio({
 
   const [artifacts, setArtifacts] = useState<HelixStudioArtifact[]>(() => [
     buildHelixMediaArtifact({
-      prompt: 'Síntesis inicial ORYGEN × HELIX sobre los 33 primos y Gran Unificación Ω₁',
+      prompt: 'Inicialización Semilla Maestra HELIX sobre subanillo P₃₃ y Gran Unificación Ω₁',
       methodId: 'omega_unified',
       modality: 'multimodal',
       homotopyP: 0.5,
@@ -85,8 +125,30 @@ export function HelixGlassAiStudio({
     }),
   ]);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<ArtifactTab>('video');
+  const [activeTab, setActiveTab] = useState<ArtifactTab>('architect');
   const [activeTargetLang, setActiveTargetLang] = useState<TargetLang>('helix');
+
+  // Estado del Arquitecto Conversacional y Anillo Geodésico Cube6F (±)
+  const [ringNodes, setRingNodes] = useState<CubeRingNodeView[]>([]);
+  const [selectedCubeId, setSelectedCubeId] = useState<string | null>(null);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatHistory, setChatHistory] = useState<ChatTurnItem[]>(() => [
+    {
+      id: 'welcome-helix-seed',
+      role: 'assistant',
+      text:
+        'Bienvenido a la Semilla HELIX (Arquitectura Neuro-Simbólica Abierta). Puedes dialogar aquí en lenguaje natural para diseñar sistemas de ingeniería, física, química, audio DSP, gráficos 3D o controladores embebidos Q16.16.\n\nCada propuesta se factoriza sobre los 33 primos (P₃₃), consulta la biblioteca persistente del Anillo Geodésico Cube6F (±) y pasa por la aduana SMT antes de compilar.',
+      formula: 'ℒ_Ω = 43225611091/86625000000 · Cl(3,0) + FM + H(u,p) + TS + Connes(A,H,D)',
+      followUpQuestions: [
+        'Diseña un sintetizador Audio DSP determinista en C99 a 432 Hz',
+        'Calcula un motor 3D con deformación Cauchy y raycasting LiDAR Cube6F',
+        'Genera un controlador embebido bit-exacto Q16.16 en Go/Rust sin recolector de basura',
+      ],
+      smtStatus: 'PROVEN_SAT',
+      primes: [2, 3, 7, 13, 37, 137],
+      sourceLabel: 'Semilla Autónoma HELIX · SMT PROVEN_SAT',
+    },
+  ]);
 
   // Video & GPU playback state
   const [isPlayingVideo, setIsPlayingVideo] = useState(true);
@@ -118,10 +180,29 @@ export function HelixGlassAiStudio({
 
   // Aduana Ollama (:11434) + WebSocket Multi-Pantalla
   const [ollamaUrl, setOllamaUrl] = useState('http://127.0.0.1:11434');
+  const [ollamaModel, setOllamaModel] = useState('qwen2.5:7b');
   const [aduanaStatus, setAduanaStatus] = useState('Aduana determinista SMT PROVEN_SAT activa');
   const wsRef = useRef<WebSocket | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const [wsPeers, setWsPeers] = useState(1);
+
+  const fetchCubeRing = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/helix/cube-ring');
+      if (!resp.ok) return;
+      const data = (await resp.json()) as { nodes?: CubeRingNodeView[] };
+      if (Array.isArray(data.nodes)) {
+        setRingNodes(data.nodes);
+        setSelectedCubeId((prev) => prev ?? data.nodes?.[0]?.nodeId ?? null);
+      }
+    } catch {
+      // Operación offline tolerante si el proxy temporalmente no responde
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchCubeRing();
+  }, [fetchCubeRing]);
 
   const activeArtifact = useMemo(() => {
     if (selectedArtifactId) {
@@ -136,7 +217,6 @@ export function HelixGlassAiStudio({
     [methodId],
   );
 
-  // Al cambiar controles paramétricos en el panel derecho, actualizar en vivo la visualización del artefacto seleccionado
   const liveSyncedArtifact: HelixStudioArtifact = useMemo(
     () => ({
       ...activeArtifact,
@@ -147,6 +227,11 @@ export function HelixGlassAiStudio({
       lut: ORYGEN_LUT_PRESETS.find((l) => l.id === lutId) ?? activeArtifact.lut,
     }),
     [activeArtifact, methodId, homotopyP, trotterSteps, durationSec, lutId],
+  );
+
+  const activeSpecialization = useMemo(
+    () => buildSeedProfileSpecialization(seedProfile, liveSyncedArtifact.primes),
+    [seedProfile, liveSyncedArtifact.primes],
   );
 
   // 1. Generar WAV determinista cada vez que cambia el artefacto o parámetros musicales
@@ -289,26 +374,153 @@ export function HelixGlassAiStudio({
     };
   }, []);
 
-  // Generar nuevo artefacto desde la IA del lenguaje HELIX + validar opcionalmente en backend Ollama/SMT
+  const handleRunArchitectTurn = async (overrideText?: string) => {
+    const text = (overrideText ?? prompt).trim();
+    if (!text || chatLoading) return;
+    if (overrideText) setPrompt(text);
+
+    const userMsg: ChatTurnItem = {
+      id: `usr_${Date.now().toString(36)}`,
+      role: 'user',
+      text,
+    };
+    setChatHistory((prev) => [...prev, userMsg]);
+    setChatLoading(true);
+    setManualExpr('thinking');
+
+    try {
+      const resp = await fetch('/api/helix/architect-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: text,
+          activeProfile: seedProfile,
+          ollamaUrl,
+          ollamaModel,
+          includeCubeMemory: true,
+          autoSaveCube,
+          history: chatHistory.slice(-6).map((c) => ({ role: c.role, content: c.text })),
+        }),
+      });
+
+      if (!resp.ok) {
+        throw new Error('Error consultando /api/helix/architect-chat');
+      }
+
+      const data = (await resp.json()) as {
+        sourceEngine: string;
+        ollamaProbeDetail: string;
+        replyText: string;
+        pedagogicalFormula: string;
+        followUpQuestions: string[];
+        recommendedProfile: HelixSeedProfileId;
+        methodId: HelixMathMethodId;
+        extractedPrimes: number[];
+        helixScript: string;
+        smtStatus: 'PROVEN_SAT' | 'SMT_REJECTED';
+        compiledSpecialization: SeedSpecializationBundle;
+        matchedCubes: { nodeId: string; label: string; similarity: number; primes: number[] }[];
+        savedNode: CubeRingNodeView | null;
+      };
+
+      setMethodId(data.methodId);
+      setSeedProfile(data.recommendedProfile);
+      setAduanaStatus(data.ollamaProbeDetail);
+
+      const syncedArt = buildHelixMediaArtifact({
+        prompt: text,
+        methodId: data.methodId,
+        modality: 'multimodal',
+        homotopyP,
+        trotterSteps,
+        durationSec,
+        lutId,
+      });
+      setArtifacts((prev) => [...prev.slice(-11), syncedArt]);
+      setSelectedArtifactId(syncedArt.id);
+      if (onSyncVmScript) onSyncVmScript(data.helixScript || syncedArt.helixScript);
+
+      setChatHistory((prev) => [
+        ...prev,
+        {
+          id: `ast_${Date.now().toString(36)}`,
+          role: 'assistant',
+          text: data.replyText,
+          formula: data.pedagogicalFormula,
+          followUpQuestions: data.followUpQuestions,
+          smtStatus: data.smtStatus,
+          primes: data.extractedPrimes,
+          matchedCubes: data.matchedCubes,
+          specialization: data.compiledSpecialization,
+          sourceLabel:
+            data.sourceEngine === 'ollama_local'
+              ? `Ollama (${ollamaModel}) + SMT ${data.smtStatus}`
+              : `Arquitecto HELIX P₃₃ + SMT ${data.smtStatus}`,
+        },
+      ]);
+
+      setManualExpr(data.smtStatus === 'PROVEN_SAT' ? 'verified_smile' : 'smt_blocked_alert');
+      if (data.savedNode) {
+        await fetchCubeRing();
+        setSelectedCubeId(data.savedNode.nodeId);
+      }
+    } catch {
+      const fallbackArt = buildHelixMediaArtifact({
+        prompt: text,
+        methodId,
+        modality: 'code',
+        homotopyP,
+        trotterSteps,
+        durationSec,
+        lutId,
+      });
+      setChatHistory((prev) => [
+        ...prev,
+        {
+          id: `ast_loc_${Date.now().toString(36)}`,
+          role: 'assistant',
+          text: fallbackArt.assistantExplanation,
+          smtStatus: fallbackArt.smtStatus,
+          primes: fallbackArt.primes,
+          sourceLabel: 'Evaluación determinista local P₃₃',
+        },
+      ]);
+      setManualExpr('verified_smile');
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  // Generar nuevo artefacto multimodal o conversar con el Arquitecto según promptMode
   const handleRunAiGeneration = async (overridePrompt?: string) => {
     const text = (overridePrompt ?? prompt).trim();
     if (!text) return;
+
+    if (promptMode === 'architect') {
+      setActiveTab('architect');
+      await handleRunArchitectTurn(text);
+      return;
+    }
+
     if (overridePrompt) setPrompt(text);
 
-    // Detectar si el texto pide explícitamente uno de los métodos 6-10
     const low = text.toLowerCase();
     let chosenMethod = methodId;
     if (low.includes('clifford')) chosenMethod = 'clifford';
-    else if (low.includes('fourier') || low.includes('mellin') || low.includes('laplace')) chosenMethod = 'fourier_mellin';
-    else if (low.includes('homotop')) chosenMethod = 'homotopy';
-    else if (low.includes('trotter') || low.includes('suzuki') || low.includes('splitting')) chosenMethod = 'trotter_suzuki';
-    else if (low.includes('connes') || low.includes('no conmutativ') || low.includes('dirac')) chosenMethod = 'connes_ncg';
+    else if (low.includes('fourier') || low.includes('mellin') || low.includes('laplace')) {
+      chosenMethod = 'fourier_mellin';
+    } else if (low.includes('homotop')) chosenMethod = 'homotopy';
+    else if (low.includes('trotter') || low.includes('suzuki') || low.includes('splitting')) {
+      chosenMethod = 'trotter_suzuki';
+    } else if (low.includes('connes') || low.includes('no conmutativ') || low.includes('dirac')) {
+      chosenMethod = 'connes_ncg';
+    }
     if (chosenMethod !== methodId) setMethodId(chosenMethod);
 
     const nextArtifact = buildHelixMediaArtifact({
       prompt: text,
       methodId: chosenMethod,
-      modality,
+      modality: promptMode,
       homotopyP,
       trotterSteps,
       durationSec,
@@ -319,19 +531,18 @@ export function HelixGlassAiStudio({
     setSelectedArtifactId(nextArtifact.id);
     if (onSyncVmScript) onSyncVmScript(nextArtifact.helixScript);
 
-    // Ajustar pestaña visible acorde a la modalidad solicitada
-    if (modality === 'image') setActiveTab('image');
-    else if (modality === 'music') setActiveTab('music');
-    else if (modality === 'zero_html_ui') setActiveTab('zero_html_ui');
-    else if (modality === 'code') setActiveTab('code');
+    if (promptMode === 'image') setActiveTab('image');
+    else if (promptMode === 'music') setActiveTab('music');
+    else if (promptMode === 'zero_html_ui') setActiveTab('zero_html_ui');
+    else if (promptMode === 'code') setActiveTab('code');
     else setActiveTab('video');
 
-    // Sincronizar fonema inicial del avatar y sonar acorde P₃₃
-    const pSig = P33_PHONEME_FORMANT_TABLE.find((s) => s.prime === nextArtifact.primes[0]) ?? P33_PHONEME_FORMANT_TABLE[0];
+    const pSig =
+      P33_PHONEME_FORMANT_TABLE.find((s) => s.prime === nextArtifact.primes[0]) ??
+      P33_PHONEME_FORMANT_TABLE[0];
     setLiveFormant(matchFormantsToP33Phoneme(pSig.f1Hz, pSig.f2Hz, pSig.f3Hz, 0.36));
     playFrequencySequence(nextArtifact.frequenciesHz.slice(0, 4), 0.18);
 
-    // Consultar aduana Ollama/SMT en servidor para validar .galdr.json y transmitir a pantallas
     try {
       const resp = await fetch('/api/helix/ollama-galdr', {
         method: 'POST',
@@ -345,8 +556,13 @@ export function HelixGlassAiStudio({
         }),
       });
       if (resp.ok) {
-        const data = (await resp.json()) as { ollamaProbeDetail?: string; galdr?: { payloadBytes?: number } };
-        const kb = ((data.galdr?.payloadBytes ?? nextArtifact.galdrPackage.payloadBytes) / 1024).toFixed(1);
+        const data = (await resp.json()) as {
+          ollamaProbeDetail?: string;
+          galdr?: { payloadBytes?: number };
+        };
+        const kb = (
+          (data.galdr?.payloadBytes ?? nextArtifact.galdrPackage.payloadBytes) / 1024
+        ).toFixed(1);
         setAduanaStatus(`${data.ollamaProbeDetail ?? 'PROVEN_SAT'} · .galdr.json ${kb} KB emitido`);
       }
     } catch {
@@ -383,7 +599,7 @@ export function HelixGlassAiStudio({
 
     setMicHint(null);
     if (!navigator.mediaDevices?.getUserMedia) {
-      setMicHint('Sin permiso de micrófono; usa los botones de texto o la síntesis WAV.');
+      setMicHint('Sin permiso de micrófono; usa el chat de ingeniería o la síntesis WAV.');
       return;
     }
     try {
@@ -432,7 +648,7 @@ export function HelixGlassAiStudio({
     }
   };
 
-  // Descargas reales (PNG, WAV, WebM, .galdr.json)
+  // Descargas reales (PNG, WAV, WebM, Semilla Especializada)
   const handleDownloadPng = () => {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
@@ -456,6 +672,16 @@ export function HelixGlassAiStudio({
     a.href = audioUrl;
     a.download = `${liveSyncedArtifact.id}.wav`;
     a.click();
+  };
+
+  const handleDownloadSeedBundle = (bundle: SeedSpecializationBundle) => {
+    const blob = new Blob([bundle.sourceCode], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = bundle.entryFilename;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleRecordWebmVideo = () => {
@@ -501,7 +727,9 @@ export function HelixGlassAiStudio({
   }, [liveSyncedArtifact.galdrPackage, wsPeers]);
 
   const avatarBlend = useMemo(() => {
-    const expr = manualExpr ?? (liveSyncedArtifact.smtStatus === 'PROVEN_SAT' ? 'verified_smile' : 'smt_blocked_alert');
+    const expr =
+      manualExpr ??
+      (liveSyncedArtifact.smtStatus === 'PROVEN_SAT' ? 'verified_smile' : 'smt_blocked_alert');
     return buildAvatarBlendState(
       expr,
       {
@@ -572,24 +800,100 @@ export function HelixGlassAiStudio({
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      {/* PANEL IZQUIERDO (AI Studio Left Rail: Historial + 5 Métodos + Módulos) */}
+      {/* PANEL IZQUIERDO (Semilla Multi-Perfil + Anillo Geodésico SQLite + 6 Métodos) */}
       <aside className="helix-glass flex flex-col justify-between rounded-2xl p-4 lg:col-span-3">
         <div className="space-y-4">
           <button
             type="button"
             onClick={() => {
               setPrompt('');
-              setActiveTab('video');
+              setPromptMode('architect');
+              setActiveTab('architect');
             }}
             className="flex w-full items-center justify-center gap-2 rounded-xl border border-sky-400/30 bg-sky-500/15 px-3 py-2.5 text-xs font-semibold text-sky-100 transition-colors hover:bg-sky-500/25"
           >
             <Plus className="h-4 w-4" />
-            Nueva Creación en HELIX
+            Nueva Sesión de Ingeniería
           </button>
 
+          {/* Selector de Perfil de Especialización de la Semilla HELIX */}
           <div>
-            <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-              Métodos Matemáticos (6–10 + Ω₁)
+            <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              Especialización de la Semilla
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {SEED_DEPLOYMENT_PROFILES.map((prof) => {
+                const active = prof.id === seedProfile;
+                return (
+                  <button
+                    key={prof.id}
+                    type="button"
+                    onClick={() => setSeedProfile(prof.id)}
+                    className={`rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors ${
+                      active
+                        ? 'border-sky-400/55 bg-sky-500/20 text-white'
+                        : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/10'
+                    }`}
+                  >
+                    <div className="truncate font-semibold">{prof.title.replace('Subsistema ', '').replace('Controlador ', '')}</div>
+                    <div className="truncate font-mono text-[9px] text-sky-300/80">{prof.id}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Anillo Geodésico Persistente Cube6F (±) en SQLite */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              <span className="flex items-center gap-1">
+                <Database className="h-3 w-3 text-sky-400" />
+                Anillo Cube6F ± ({ringNodes.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('cube_ring')}
+                className="text-[10px] font-normal normal-case text-sky-300 hover:underline"
+              >
+                Ver 3D
+              </button>
+            </div>
+            <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
+              {ringNodes.map((node) => {
+                const selected = node.nodeId === selectedCubeId;
+                return (
+                  <button
+                    key={node.nodeId}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCubeId(node.nodeId);
+                      setSeedProfile(node.domainProfile);
+                      setActiveTab('cube_ring');
+                      if (onSyncVmScript) onSyncVmScript(node.helixScript);
+                    }}
+                    className={`w-full rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${
+                      selected
+                        ? 'border-sky-400/45 bg-sky-500/15 text-white'
+                        : 'border-white/5 bg-white/[0.02] text-slate-300 hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <div className="truncate font-medium">{node.label}</div>
+                    <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-slate-400">
+                      <span>{node.domainProfile}</span>
+                      <span className="text-sky-300">
+                        +{node.activePositiveBits}/−{node.activeNegativeBits}b
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Métodos Matemáticos (6–10 + Ω₁) */}
+          <div>
+            <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              Núcleos Matemáticos (6–10 + Ω₁)
             </div>
             <div className="space-y-1">
               {HELIX_MATH_METHODS.map((m) => {
@@ -599,7 +903,7 @@ export function HelixGlassAiStudio({
                     key={m.id}
                     type="button"
                     onClick={() => setMethodId(m.id)}
-                    className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                    className={`w-full rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${
                       active
                         ? 'border-sky-400/45 bg-sky-500/20 text-white'
                         : 'border-white/5 bg-white/[0.02] text-slate-300 hover:bg-white/[0.06]'
@@ -612,49 +916,11 @@ export function HelixGlassAiStudio({
               })}
             </div>
           </div>
-
-          <div>
-            <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-              Creaciones Recientes ({artifacts.length})
-            </div>
-            <div className="max-h-48 space-y-1 overflow-y-auto pr-1">
-              {artifacts
-                .slice()
-                .reverse()
-                .map((art) => {
-                  const selected = art.id === activeArtifact.id;
-                  return (
-                    <button
-                      key={art.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedArtifactId(art.id);
-                        setMethodId(art.methodId);
-                        setHomotopyP(art.homotopyP);
-                        setTrotterSteps(art.trotterSteps);
-                        setLutId(art.lut.id);
-                      }}
-                      className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
-                        selected
-                          ? 'border-white/25 bg-white/10 text-white'
-                          : 'border-white/5 bg-transparent text-slate-400 hover:bg-white/5 hover:text-slate-200'
-                      }`}
-                    >
-                      <div className="truncate font-medium">{art.prompt}</div>
-                      <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-slate-400">
-                        <span>{art.methodId.toUpperCase()}</span>
-                        <span>{art.createdAtLabel}</span>
-                      </div>
-                    </button>
-                  );
-                })}
-            </div>
-          </div>
         </div>
 
         {onOpenModule && (
           <div className="mt-4 border-t border-white/10 pt-3">
-            <div className="mb-1.5 text-[11px] text-slate-400">Acceso rápido sin clutter</div>
+            <div className="mb-1.5 text-[11px] text-slate-400">Módulos de Ingeniería (A–J)</div>
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -682,34 +948,34 @@ export function HelixGlassAiStudio({
         )}
       </aside>
 
-      {/* PANEL CENTRAL (AI Studio Canvas Glasmórfico: Salida Multimodal + Prompt Bar) */}
+      {/* PANEL CENTRAL (Arquitecto Conversacional + Anillo 3D Cube6F ± + Salida Multimodal) */}
       <section className="flex flex-col gap-4 lg:col-span-6">
-        {/* Tarjeta Principal del Artefacto Generado */}
         <div className="helix-glass flex-1 rounded-2xl p-5">
-          {/* Cabecera del Prompt y Explicación Matemática */}
+          {/* Cabecera del Workspace */}
           <div className="border-b border-white/10 pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-3.5 w-3.5 text-sky-400" />
-                <span className="font-semibold text-white">{activeMethodMeta.title}</span>
+                <span className="font-semibold text-white">
+                  Semilla HELIX · {activeMethodMeta.title}
+                </span>
               </div>
               <span className="font-mono text-[11px] text-emerald-400">
                 {liveSyncedArtifact.smtStatus} · P₃₃=[{liveSyncedArtifact.primes.join(',')}]
               </span>
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-slate-300">
-              {liveSyncedArtifact.assistantExplanation}
-            </p>
           </div>
 
-          {/* Selector de Modalidad de Salida Generada */}
+          {/* Pestañas Principales del Workspace */}
           <div className="mt-3 flex flex-wrap items-center gap-1.5">
             {[
+              { id: 'architect' as const, label: 'Arquitecto IA', icon: MessageSquare },
+              { id: 'cube_ring' as const, label: 'Anillo 3D Cube6F ±', icon: Box },
               { id: 'video' as const, label: 'Video Cinema', icon: Video },
               { id: 'image' as const, label: 'Imagen 512²', icon: ImageIcon },
               { id: 'music' as const, label: 'Música WAV', icon: Music },
               { id: 'zero_html_ui' as const, label: 'GPU Sin-HTML', icon: Layers },
-              { id: 'code' as const, label: 'Código HELIX (8 Targets)', icon: Code2 },
+              { id: 'code' as const, label: 'Código (8 Targets)', icon: Code2 },
             ].map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
@@ -731,8 +997,95 @@ export function HelixGlassAiStudio({
             })}
           </div>
 
-          {/* Viewport del Artefacto */}
+          {/* Viewport según pestaña */}
           <div className="mt-4">
+            {activeTab === 'architect' && (
+              <div className="space-y-3">
+                <div className="max-h-[420px] space-y-3 overflow-y-auto pr-1">
+                  {chatHistory.map((turn) => (
+                    <div
+                      key={turn.id}
+                      className={`rounded-xl border p-3.5 text-xs leading-relaxed ${
+                        turn.role === 'user'
+                          ? 'ml-6 border-sky-400/30 bg-sky-500/15 text-sky-50'
+                          : 'border-white/10 bg-black/35 text-slate-200'
+                      }`}
+                    >
+                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                        <span className="font-semibold text-sky-300">
+                          {turn.role === 'user' ? 'Ingeniero Usuario' : turn.sourceLabel || 'Arquitecto HELIX'}
+                        </span>
+                        {turn.smtStatus && (
+                          <span className="text-emerald-400">
+                            {turn.smtStatus}
+                            {turn.primes ? ` · P₃₃=[${turn.primes.join(',')}]` : ''}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="whitespace-pre-line">{turn.text}</div>
+
+                      {turn.formula && (
+                        <div className="mt-2 rounded-lg border border-sky-400/20 bg-sky-950/35 px-2.5 py-1.5 font-mono text-[11px] text-sky-200">
+                          {turn.formula}
+                        </div>
+                      )}
+
+                      {turn.specialization && (
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2">
+                          <span className="font-mono text-[10px] text-emerald-300">
+                            {turn.specialization.entryFilename} ({turn.specialization.targetLanguage} ·{' '}
+                            {turn.specialization.estimatedFootprintKb} KB)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadSeedBundle(turn.specialization!)}
+                            className="inline-flex items-center gap-1 rounded border border-sky-400/35 bg-sky-500/20 px-2 py-0.5 text-[10px] font-medium text-sky-100 hover:bg-sky-500/30"
+                          >
+                            <Download className="h-3 w-3" />
+                            Exportar Semilla
+                          </button>
+                        </div>
+                      )}
+
+                      {turn.followUpQuestions && turn.followUpQuestions.length > 0 && (
+                        <div className="mt-2.5 space-y-1">
+                          <div className="text-[10px] font-medium text-slate-400">
+                            Continuar diálogo técnico:
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            {turn.followUpQuestions.map((q) => (
+                              <button
+                                key={q}
+                                type="button"
+                                onClick={() => void handleRunArchitectTurn(q)}
+                                className="rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-left text-[11px] text-sky-200 transition-colors hover:border-sky-400/40 hover:bg-sky-500/15"
+                              >
+                                → {q}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  {chatLoading && (
+                    <div className="rounded-xl border border-sky-400/25 bg-sky-950/30 p-3 text-xs text-sky-200">
+                      Consultando memoria anular Cube6F (±) y verificando restricciones SMT…
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'cube_ring' && (
+              <CubeRingLatticeCanvas
+                nodes={ringNodes}
+                selectedNodeId={selectedCubeId}
+                onSelectNode={(id) => setSelectedCubeId(id)}
+              />
+            )}
+
             {activeTab === 'video' && (
               <div className="space-y-3">
                 <div className="overflow-hidden rounded-xl border border-white/15 bg-[#03060f]">
@@ -814,7 +1167,8 @@ export function HelixGlassAiStudio({
                       Síntesis Musical Polifónica P₃₃
                     </div>
                     <div className="mt-0.5 font-mono text-[11px] text-sky-300">
-                      Notas: {liveSyncedArtifact.musicalNotes.join(' · ')} ({liveSyncedArtifact.frequenciesHz.map((f) => `${Math.round(f)}Hz`).join(', ')})
+                      Notas: {liveSyncedArtifact.musicalNotes.join(' · ')} (
+                      {liveSyncedArtifact.frequenciesHz.map((f) => `${Math.round(f)}Hz`).join(', ')})
                     </div>
                   </div>
                   <button
@@ -827,9 +1181,7 @@ export function HelixGlassAiStudio({
                   </button>
                 </div>
 
-                {audioUrl && (
-                  <audio controls src={audioUrl} className="w-full" />
-                )}
+                {audioUrl && <audio controls src={audioUrl} className="w-full" />}
 
                 <div className="grid grid-cols-3 gap-2 text-center font-mono text-[11px]">
                   <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2">
@@ -901,31 +1253,44 @@ export function HelixGlassAiStudio({
           </div>
         </div>
 
-        {/* Barra Inferior Fija de Prompt Estilo Google AI Studio */}
+        {/* Barra Inferior Fija de Conversación y Síntesis */}
         <div className="helix-glass rounded-2xl p-3.5">
-          <div className="mb-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="mr-1 text-slate-400">Crear:</span>
-            {[
-              { id: 'multimodal' as const, label: 'Todo (Video+Img+Música)' },
-              { id: 'video' as const, label: 'Video' },
-              { id: 'image' as const, label: 'Imagen' },
-              { id: 'music' as const, label: 'Música' },
-              { id: 'zero_html_ui' as const, label: 'UI Sin-HTML' },
-              { id: 'code' as const, label: 'Código HELIX' },
-            ].map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setModality(m.id)}
-                className={`rounded-md border px-2 py-0.5 transition-colors ${
-                  modality === m.id
-                    ? 'border-sky-400/45 bg-sky-500/20 text-white'
-                    : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-slate-400">Modo:</span>
+              {[
+                { id: 'architect' as const, label: 'Arquitecto IA' },
+                { id: 'multimodal' as const, label: 'Todo Media' },
+                { id: 'video' as const, label: 'Video' },
+                { id: 'image' as const, label: 'Imagen' },
+                { id: 'music' as const, label: 'Música' },
+                { id: 'zero_html_ui' as const, label: 'UI Sin-HTML' },
+                { id: 'code' as const, label: 'Código' },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setPromptMode(m.id)}
+                  className={`rounded-md border px-2 py-0.5 transition-colors ${
+                    promptMode === m.id
+                      ? 'border-sky-400/45 bg-sky-500/20 text-white'
+                      : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+              <input
+                type="checkbox"
+                checked={autoSaveCube}
+                onChange={(e) => setAutoSaveCube(e.target.checked)}
+                className="accent-sky-400"
+              />
+              Guardar celda en Anillo SQLite
+            </label>
           </div>
 
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -936,7 +1301,7 @@ export function HelixGlassAiStudio({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void handleRunAiGeneration();
               }}
-              placeholder="Escribe tu instrucción para HELIX (ej. 'video con Trotter-Suzuki', 'música 432 Hz con Connes')..."
+              placeholder="Conversa con el Arquitecto HELIX o pide video, imagen, música o compilación Q16.16..."
               className="flex-1 rounded-xl border border-white/15 bg-black/35 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-400 focus:border-sky-400/60 focus:outline-none"
             />
             <div className="flex items-center gap-2 shrink-0">
@@ -954,11 +1319,12 @@ export function HelixGlassAiStudio({
               </button>
               <button
                 type="button"
+                disabled={chatLoading}
                 onClick={() => void handleRunAiGeneration()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400 disabled:opacity-60"
               >
                 <Send className="h-3.5 w-3.5" />
-                Run HELIX
+                {promptMode === 'architect' ? 'Consultar IA' : 'Run HELIX'}
               </button>
             </div>
           </div>
@@ -966,12 +1332,12 @@ export function HelixGlassAiStudio({
         </div>
       </section>
 
-      {/* PANEL DERECHO (AI Studio "Run Settings" + Avatar 3D Holográfico) */}
+      {/* PANEL DERECHO (Run Settings + Exportación de Semilla + Avatar 3D + Ollama) */}
       <aside className="helix-glass flex flex-col gap-4 rounded-2xl p-4 lg:col-span-3">
         <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-white">
             <Sliders className="h-3.5 w-3.5 text-sky-400" />
-            Run Settings (Determinista)
+            Run Settings & Semilla
           </div>
           <span className="font-mono text-[11px] text-emerald-400">0% Alucinación</span>
         </div>
@@ -1012,22 +1378,8 @@ export function HelixGlassAiStudio({
 
           <label className="block">
             <div className="mb-1 flex justify-between text-slate-300">
-              <span>Duración Video / Música</span>
-              <span className="font-mono text-sky-300">{durationSec}s</span>
+              <span>Etalonaje Fílmico LUT</span>
             </div>
-            <input
-              type="range"
-              min={2}
-              max={8}
-              step={1}
-              value={durationSec}
-              onChange={(e) => setDurationSec(Number(e.target.value))}
-              className="w-full accent-sky-400"
-            />
-          </label>
-
-          <label className="block">
-            <span className="text-slate-300">Etalonaje Fílmico LUT</span>
             <select
               value={lutId}
               onChange={(e) => setLutId(e.target.value)}
@@ -1040,6 +1392,28 @@ export function HelixGlassAiStudio({
               ))}
             </select>
           </label>
+        </div>
+
+        {/* Tarjeta de Descarga de Semilla Especializada */}
+        <div className="helix-glass-subtle space-y-2 rounded-xl p-3 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-white">{activeSpecialization.title}</span>
+            <span className="font-mono text-[10px] text-sky-300">
+              {activeSpecialization.targetLanguage}
+            </span>
+          </div>
+          <div className="font-mono text-[10px] text-slate-400">
+            {activeSpecialization.entryFilename} · {activeSpecialization.estimatedFootprintKb} KB ·{' '}
+            {activeSpecialization.smtStatus}
+          </div>
+          <button
+            type="button"
+            onClick={() => handleDownloadSeedBundle(activeSpecialization)}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/20 px-3 py-1.5 text-[11px] font-medium text-sky-100 hover:bg-sky-500/30"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Exportar Derivación ({activeSpecialization.targetLanguage})
+          </button>
         </div>
 
         {/* Mini-Visor del Avatar 3D Holográfico */}
@@ -1055,7 +1429,7 @@ export function HelixGlassAiStudio({
               Pantalla TV ({measuredFps} FPS)
             </button>
           </div>
-          <div className="h-56 overflow-hidden rounded-xl border border-white/15">
+          <div className="h-48 overflow-hidden rounded-xl border border-white/15">
             <HolographicAvatarCanvas
               avatarState={avatarBlend}
               activePrimes={liveSyncedArtifact.primes}
@@ -1071,7 +1445,7 @@ export function HelixGlassAiStudio({
         </div>
 
         {/* Estado Aduana Ollama + WebSocket */}
-        <div className="helix-glass-subtle space-y-2 rounded-xl p-3 text-[11px]">
+        <div className="helix-glass-subtle space-y-1.5 rounded-xl p-3 text-[11px]">
           <div className="flex items-center justify-between text-slate-300">
             <span className="flex items-center gap-1 font-medium text-white">
               <Cpu className="h-3.5 w-3.5 text-sky-400" />
@@ -1081,12 +1455,22 @@ export function HelixGlassAiStudio({
               {wsConnected ? `WS (${wsPeers})` : 'Local'}
             </span>
           </div>
-          <input
-            type="text"
-            value={ollamaUrl}
-            onChange={(e) => setOllamaUrl(e.target.value)}
-            className="w-full rounded border border-white/10 bg-black/30 px-2 py-1 font-mono text-[10px] text-slate-200 focus:outline-none"
-          />
+          <div className="grid grid-cols-2 gap-1.5">
+            <input
+              type="text"
+              value={ollamaUrl}
+              onChange={(e) => setOllamaUrl(e.target.value)}
+              aria-label="Endpoint Ollama"
+              className="w-full rounded border border-white/10 bg-black/30 px-2 py-1 font-mono text-[10px] text-slate-200 focus:outline-none"
+            />
+            <input
+              type="text"
+              value={ollamaModel}
+              onChange={(e) => setOllamaModel(e.target.value)}
+              aria-label="Modelo Ollama"
+              className="w-full rounded border border-white/10 bg-black/30 px-2 py-1 font-mono text-[10px] text-slate-200 focus:outline-none"
+            />
+          </div>
           <div className="text-[10px] leading-snug text-slate-400">{aduanaStatus}</div>
         </div>
       </aside>

@@ -11,14 +11,17 @@ import {
   claimInitialAdmin,
   createOperatorAccount,
   deletePersistentScript,
+  findCubeRingNodesByPrimes,
   getAuthBootstrapState,
   getPersistentAuditLedger,
+  listCubeRingNodes,
   listIoDispatches,
   listOperatorSummaries,
   listPersistentScripts,
   OperatorIdentity,
   OperatorRole,
   recordIoDispatch,
+  saveCubeRingNode,
   savePersistentScript,
   verifyBearerToken,
 } from './server/helixIndustrialStore';
@@ -42,6 +45,17 @@ import {
   compileCinemaProjectToGaldr,
   GaldrSceneSequencePackage,
 } from './src/utils/helixCinemaPipeline';
+import {
+  computeMirrorInterferencePair,
+  createConjugateMirrorCube,
+  HelixSeedProfileId,
+  SEED_DEPLOYMENT_PROFILES,
+} from './src/utils/helixCube6F';
+import {
+  ArchitectChatMessage,
+  generateDeterministicSocraticEngineeringReply,
+} from './src/utils/helixArchitectEngine';
+import { HelixMultilingualTransducer } from './src/utils/helixMultilingualTransducer';
 
 interface ClientMeta {
   clientId: string;
@@ -802,6 +816,259 @@ async function startServer(): Promise<void> {
       peerCount: room.clients.size,
       payloadBytes: byteSize,
       smtStatus: 'PROVEN_SAT',
+    });
+  });
+
+  // --- Anillo Geodésico de Celdas Cúbicas (Cube6F ±) + Arquitecto Conversacional HELIX ---
+  app.get('/api/helix/cube-ring', (_req, res) => {
+    const records = listCubeRingNodes(100);
+    const hydratedMirrors = records.map((rec) =>
+      createConjugateMirrorCube(
+        rec.nodeId,
+        rec.posFacesHex.map((h) => BigInt('0x' + h)) as [
+          bigint,
+          bigint,
+          bigint,
+          bigint,
+          bigint,
+          bigint,
+        ],
+        rec.negFacesHex.map((h) => BigInt('0x' + h)) as [
+          bigint,
+          bigint,
+          bigint,
+          bigint,
+          bigint,
+          bigint,
+        ],
+      ),
+    );
+
+    const nodesWithRingMetrics = records.map((rec, idx) => {
+      const prevIdx = (idx - 1 + records.length) % Math.max(1, records.length);
+      const interferenceWithPrev =
+        records.length > 1
+          ? computeMirrorInterferencePair(hydratedMirrors[prevIdx], hydratedMirrors[idx], 0, 1)
+          : null;
+      return {
+        ...rec,
+        interferenceWithPrev,
+      };
+    });
+
+    res.json({
+      ok: true,
+      totalNodes: records.length,
+      combinatorialPerCube: {
+        facesCount: 6,
+        bitsPerFace: 33,
+        totalBitsBase: 198,
+        binaryStatesApprox: '4.017e+59',
+        trinaryMirrorStatesApprox: '2.951e+94',
+      },
+      seedProfiles: SEED_DEPLOYMENT_PROFILES,
+      nodes: nodesWithRingMetrics,
+    });
+  });
+
+  app.post('/api/helix/cube-ring', (req, res) => {
+    const label = typeof req.body?.label === 'string' ? req.body.label.trim() : '';
+    const summary = typeof req.body?.summary === 'string' ? req.body.summary.trim() : '';
+    const helixScript = typeof req.body?.helixScript === 'string' ? req.body.helixScript.trim() : '';
+    const rawProfile = typeof req.body?.domainProfile === 'string' ? req.body.domainProfile : 'SEED_MASTER';
+    const domainProfile = (
+      ['SEED_MASTER', 'AUDIO_DSP', 'GAME_RENDER_3D', 'EMBEDDED_CONTROL'].includes(rawProfile)
+        ? rawProfile
+        : 'SEED_MASTER'
+    ) as HelixSeedProfileId;
+    const rawPrimes = Array.isArray(req.body?.primes) ? req.body.primes : [2, 7, 13, 37];
+    const primes = rawPrimes
+      .map((p: unknown) => Math.trunc(Number(p)))
+      .filter((p: number) => Number.isInteger(p) && p >= 2 && p <= 137);
+    const phasePolarity: 1 | -1 = req.body?.phasePolarity === -1 ? -1 : 1;
+
+    if (!label || !helixScript || helixScript.length > 32768) {
+      res.status(400).json({ error: 'Se requiere label y helixScript válidos (máx 32 KB).' });
+      return;
+    }
+
+    const smtCheck = verifyHelixScriptWithNativeSmt(helixScript, 'CUBE_RING_GATE');
+    if (smtCheck.status !== 'SAT') {
+      res.status(422).json({
+        error: 'Celda cúbica rechazada por aduana SMT: el script IR no es SAT.',
+      });
+      return;
+    }
+
+    const nodeId =
+      typeof req.body?.nodeId === 'string' && req.body.nodeId.trim()
+        ? req.body.nodeId.trim()
+        : `cube_${domainProfile.toLowerCase()}_${Date.now().toString(36)}`;
+
+    const saved = saveCubeRingNode({
+      nodeId,
+      label,
+      domainProfile,
+      summary: summary || `Celda verificada SMT para perfil ${domainProfile}.`,
+      primes: primes.length > 0 ? primes : [2, 7, 13, 37],
+      phasePolarity,
+      helixScript,
+      smtStatus: 'PROVEN_SAT',
+    });
+
+    res.json({
+      ok: true,
+      node: saved,
+      totalNodes: listCubeRingNodes(200).length,
+    });
+  });
+
+  app.post('/api/helix/architect-chat', async (req, res) => {
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    if (!message || message.length > 4096) {
+      res.status(400).json({ error: 'El mensaje debe tener entre 1 y 4096 caracteres.' });
+      return;
+    }
+
+    const rawProfile = typeof req.body?.activeProfile === 'string' ? req.body.activeProfile : 'SEED_MASTER';
+    const activeProfile = (
+      ['SEED_MASTER', 'AUDIO_DSP', 'GAME_RENDER_3D', 'EMBEDDED_CONTROL'].includes(rawProfile)
+        ? rawProfile
+        : 'SEED_MASTER'
+    ) as HelixSeedProfileId;
+    const includeCubeMemory = req.body?.includeCubeMemory !== false;
+    const autoSaveCube = req.body?.autoSaveCube === true;
+    const ollamaUrlRaw =
+      typeof req.body?.ollamaUrl === 'string' && req.body.ollamaUrl.trim()
+        ? req.body.ollamaUrl.trim()
+        : 'http://127.0.0.1:11434';
+    const ollamaModel =
+      typeof req.body?.ollamaModel === 'string' && req.body.ollamaModel.trim()
+        ? req.body.ollamaModel.trim().slice(0, 64)
+        : 'qwen2.5:7b';
+    const history: ArchitectChatMessage[] = Array.isArray(req.body?.history)
+      ? req.body.history
+          .filter(
+            (m: unknown): m is ArchitectChatMessage =>
+              Boolean(m) &&
+              typeof m === 'object' &&
+              ((m as ArchitectChatMessage).role === 'user' ||
+                (m as ArchitectChatMessage).role === 'assistant') &&
+              typeof (m as ArchitectChatMessage).content === 'string',
+          )
+          .slice(-6)
+      : [];
+
+    // 1. Extraer firma prima inicial e interrogar la biblioteca anular SQLite (Cube6F ±)
+    const transducer = new HelixMultilingualTransducer();
+    const preTr = transducer.executeFullPipeline({ text: message, language: 'auto' });
+    const seedPrimes = Array.from(
+      new Set([preTr.selectedToken, ...preTr.ast.actions.map((a) => a.primeToken)]),
+    ).filter((p) => p >= 2);
+    const matchedCubes = includeCubeMemory
+      ? findCubeRingNodesByPrimes(seedPrimes, 3)
+      : [];
+
+    const matchedSummary = matchedCubes.map((m) => ({
+      nodeId: m.record.nodeId,
+      label: m.record.label,
+      similarity: m.similarity,
+      primes: m.record.primes,
+    }));
+
+    // 2. Construir núcleo ingenieril verificable y código especializado de la semilla
+    const baseReply = generateDeterministicSocraticEngineeringReply({
+      message,
+      activeProfile,
+      matchedCubesSummary: matchedSummary,
+    });
+
+    // 3. Intentar enriquecimiento conversacional con Ollama (:11434) si está corriendo localmente
+    let safeChatEndpoint = 'http://127.0.0.1:11434/api/chat';
+    try {
+      const parsed = new URL(ollamaUrlRaw);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        safeChatEndpoint = `${parsed.origin}/api/chat`;
+      }
+    } catch {
+      safeChatEndpoint = 'http://127.0.0.1:11434/api/chat';
+    }
+
+    let finalReplyText = baseReply.replyText;
+    let sourceEngine: 'ollama_local' | 'helix_socratic_smt' = 'helix_socratic_smt';
+    let ollamaProbeDetail =
+      'Motor neuro-simbólico autónomo HELIX (aduana SMT PROVEN_SAT + memoria anular Cube6F ±).';
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2400);
+      const sysPrompt =
+        `Eres el Arquitecto de Ingeniería HELIX. Responde con rigor científico en español técnico (sin metáforas informales ni religiosas). ` +
+        `Utiliza el subanillo de 33 primos P33, aritmética Q16.16 y celdas cúbicas holográficas Cube6F (±). ` +
+        `Explica las fórmulas clave, haz 2 preguntas técnicas aclaratorias al ingeniero usuario y cita los nodos recuperados: ` +
+        JSON.stringify(matchedSummary);
+
+      const chatResp = await fetch(safeChatEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: ollamaModel,
+          stream: false,
+          messages: [
+            { role: 'system', content: sysPrompt },
+            ...history,
+            { role: 'user', content: message },
+          ],
+        }),
+      });
+      clearTimeout(timer);
+
+      if (chatResp.ok) {
+        const json = (await chatResp.json()) as { message?: { content?: string } };
+        const text = typeof json.message?.content === 'string' ? json.message.content.trim() : '';
+        if (text.length > 20) {
+          finalReplyText = `${text}\n\n---\n${baseReply.replyText}`;
+          sourceEngine = 'ollama_local';
+          ollamaProbeDetail = `Razonamiento ampliado vía Ollama (${ollamaModel}) + verificación SMT ${baseReply.smtStatus}.`;
+        }
+      }
+    } catch {
+      // Ollama local inactivo: la arquitectura autónoma HELIX responde con rigor determinista
+    }
+
+    // 4. Consolidar opcionalmente la nueva solución como celda verificada en el Anillo Geodésico SQLite
+    let savedNode = null;
+    if (autoSaveCube && baseReply.smtStatus === 'PROVEN_SAT') {
+      savedNode = saveCubeRingNode({
+        nodeId: `cube_${baseReply.recommendedProfile.toLowerCase()}_${Date.now().toString(36)}`,
+        label: baseReply.suggestedCubeLabel,
+        domainProfile: baseReply.recommendedProfile,
+        summary: message.slice(0, 240),
+        primes: baseReply.extractedPrimes,
+        phasePolarity: 1,
+        helixScript: baseReply.helixScript,
+        smtStatus: 'PROVEN_SAT',
+      });
+    }
+
+    res.json({
+      ok: baseReply.smtStatus === 'PROVEN_SAT',
+      sourceEngine,
+      ollamaEndpoint: safeChatEndpoint,
+      ollamaProbeDetail,
+      replyText: finalReplyText,
+      pedagogicalFormula: baseReply.pedagogicalFormula,
+      followUpQuestions: baseReply.followUpQuestions,
+      recommendedProfile: baseReply.recommendedProfile,
+      methodId: baseReply.methodId,
+      extractedPrimes: baseReply.extractedPrimes,
+      helixScript: baseReply.helixScript,
+      smtStatus: baseReply.smtStatus,
+      compiledSpecialization: baseReply.compiledSpecialization,
+      matchedCubes: matchedSummary,
+      savedNode,
+      totalRingNodes: listCubeRingNodes(200).length,
     });
   });
 

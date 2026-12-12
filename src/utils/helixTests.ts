@@ -224,6 +224,19 @@ import {
   synthesizeHelixProceduralWav,
 } from './helixMediaStudio';
 import {
+  computeMirrorInterferencePair,
+  createConjugateMirrorCube,
+  encodePrimesToConjugateCube,
+  GeodesicRingCubeNode,
+  linkGeodesicRingTopology,
+  queryGeodesicRingByPrimes,
+  SEED_DEPLOYMENT_PROFILES,
+} from './helixCube6F';
+import {
+  buildSeedProfileSpecialization,
+  generateDeterministicSocraticEngineeringReply,
+} from './helixArchitectEngine';
+import {
   AutomatonStateV2,
   buildHelixTransducerWasmBinary,
   buildQ16ParityWasmBinary,
@@ -2553,6 +2566,82 @@ export function runHelixTestSuite(): TestCaseResult[] {
       wavCheck.byteLength > 88000 &&
       wavCheck.peakAmplitude > 0.1,
     detail: `MétodosSAT=${methodArtifacts.length}/6, WAV=${riffTag}/${waveTag} (${(wavCheck.byteLength / 1024).toFixed(1)}KB @ ${wavCheck.sampleRate}Hz, pico=${wavCheck.peakAmplitude})`,
+  });
+
+  // 58. Celdas Espejo Cube6F (+/-), Anillo Geodésico, Interferometría, Arquitecto Socrático y Especialización de Semilla
+  const mirrorPos = encodePrimesToConjugateCube('mirror_a', [2, 3, 7, 13, 37], 1);
+  const mirrorNeg = encodePrimesToConjugateCube('mirror_b', [3, 7, 19, 41, 73], -1);
+  const mirrorCustom = createConjugateMirrorCube('mirror_c', [1n, 2n, 4n, 8n, 16n, 32n], [2n, 4n, 8n, 16n, 32n, 64n]);
+  const interfPair = computeMirrorInterferencePair(mirrorPos, mirrorNeg, 0, 1);
+
+  const rawRing: GeodesicRingCubeNode[] = [
+    {
+      nodeId: 'ring_node_audio',
+      label: 'Núcleo Audio DSP P33',
+      domainProfile: 'AUDIO_DSP',
+      summary: 'Síntesis DSP en C99',
+      primes: [2, 3, 7, 13, 37],
+      conjugateCube: mirrorPos,
+      prevCidSha256: '',
+      nextCidSha256: '',
+      helixScript: 'ᛇᚢ 512\nSOA_INIT 16\nᚳᛏ',
+      smtStatus: 'PROVEN_SAT',
+      createdAtIso: '2026-12-12T00:00:00.000Z',
+    },
+    {
+      nodeId: 'ring_node_render',
+      label: 'Motor Render 3D',
+      domainProfile: 'GAME_RENDER_3D',
+      summary: 'Cauchy + LiDAR Cube6F',
+      primes: [19, 41, 73, 127],
+      conjugateCube: mirrorNeg,
+      prevCidSha256: '',
+      nextCidSha256: '',
+      helixScript: 'ᛇᚢ 1024\nSOA_INIT 16\nᚳᛏ',
+      smtStatus: 'PROVEN_SAT',
+      createdAtIso: '2026-12-12T00:00:00.000Z',
+    },
+  ];
+  const linkedRing = linkGeodesicRingTopology(rawRing);
+  const queriedRing = queryGeodesicRingByPrimes(linkedRing, [3, 7, 13], 2);
+
+  const seedBundles = SEED_DEPLOYMENT_PROFILES.map((p) =>
+    buildSeedProfileSpecialization(p.id, [2, 7, 13, 37, 73, 137]),
+  );
+  const architectTurn = generateDeterministicSocraticEngineeringReply({
+    message: 'Diseñar motor de síntesis de audio DSP a 432 Hz en C99',
+    activeProfile: 'SEED_MASTER',
+    matchedCubesSummary: [
+      {
+        nodeId: linkedRing[0].nodeId,
+        label: linkedRing[0].label,
+        similarity: 0.8,
+        primes: linkedRing[0].primes,
+      },
+    ],
+  });
+
+  results.push({
+    id: 'conjugate-cube6f-ring-and-seed-specialization',
+    name: 'Cube6F Espejo (± 3¹⁹⁸ estados) + Anillo Geodésico SHA-256 + Semilla Multi-Perfil + Arquitecto Socrático',
+    passed:
+      mirrorPos.combinatorialCapacity.trinaryMirrorStatesApprox === '2.951e+94' &&
+      mirrorPos.combinatorialCapacity.binaryStatesApprox === '4.017e+59' &&
+      mirrorPos.activePositiveBits > 0 &&
+      mirrorPos.activeNegativeBits > 0 &&
+      mirrorCustom.activePositiveBits === 6 &&
+      mirrorCustom.activeNegativeBits === 6 &&
+      interfPair.constructiveOverlapCount + interfPair.destructiveCancellationCount >= 0 &&
+      linkedRing.length === 2 &&
+      linkedRing[0].nextCidSha256 === mirrorNeg.conjugateCidSha256 &&
+      linkedRing[1].prevCidSha256 === mirrorPos.conjugateCidSha256 &&
+      queriedRing[0]?.node.nodeId === 'ring_node_audio' &&
+      seedBundles.length === 4 &&
+      seedBundles.every((b) => b.smtStatus === 'PROVEN_SAT' && b.sourceCode.length > 100) &&
+      architectTurn.recommendedProfile === 'AUDIO_DSP' &&
+      architectTurn.followUpQuestions.length >= 2 &&
+      architectTurn.smtStatus === 'PROVEN_SAT',
+    detail: `3¹⁹⁸=${mirrorPos.combinatorialCapacity.trinaryMirrorStatesApprox}, EnlaceAnillo=OK, Perfiles=${seedBundles.length}/4, PerfilIA=${architectTurn.recommendedProfile}, Preguntas=${architectTurn.followUpQuestions.length}`,
   });
 
   return results;

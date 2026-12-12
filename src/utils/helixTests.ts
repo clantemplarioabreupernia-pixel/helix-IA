@@ -202,9 +202,12 @@ import {
 } from './rationalP33';
 import {
   createP33NativeLearner,
+  deserializeP33LearnerWeights,
   forwardStepP33Learner,
   processHelixConversationalTurn,
   runP33UnifiedSimulation,
+  serializeP33LearnerWeights,
+  teachP33LessonIncremental,
 } from './helixP33MultimodalSim';
 import {
   runExhaustive23LawUnification,
@@ -237,8 +240,11 @@ import {
   unifyToCanonicalCube6F,
 } from './helixCube6F';
 import {
+  buildHelixCertificationZipBytes,
   buildSeedProfileSpecialization,
+  classifyProjectKindAndIntent,
   generateDeterministicSocraticEngineeringReply,
+  runHelixSelfInspectionAudit,
 } from './helixArchitectEngine';
 import {
   AutomatonStateV2,
@@ -2716,6 +2722,106 @@ export function runHelixTestSuite(): TestCaseResult[] {
       attnSumQ16 === 65536 &&
       probsSumQ16 === 65536,
     detail: `Dtype=${q16SimReport.p33NeuralModel.exactQ16Arithmetic?.tensorDtype}, ReducciónLoss=${q16SimReport.p33NeuralModel.lossReductionPct}%, AttnSum=${attnSumQ16}, ProbSum=${probsSumQ16}`,
+  });
+
+  // 61. Serialización de pesos Int32 Q16.16 + Entrenamiento incremental de lecciones persistibles
+  const baseNet61 = createP33NativeLearner(36);
+  const serializedBefore = serializeP33LearnerWeights(baseNet61, 0);
+  const roundTripNet = deserializeP33LearnerWeights(serializedBefore);
+  const roundTripW0Before = roundTripNet.wOutQ16[0];
+  const teachOut = teachP33LessonIncremental(roundTripNet, [2, 7, 13, 37, 137], 0, 8);
+  const serializedAfter = serializeP33LearnerWeights(roundTripNet, teachOut.epochsTrained);
+
+  results.push({
+    id: 'q16-weights-serialization-and-incremental-teaching',
+    name: 'Serialización Pesos Int32 Q16.16 + Entrenamiento Incremental Persistible',
+    passed:
+      serializedBefore.embedQ16.length === 33 * 36 &&
+      serializedBefore.wOutQ16.length === 36 * 33 &&
+      roundTripW0Before === baseNet61.wOutQ16[0] &&
+      teachOut.epochsTrained === 8 &&
+      teachOut.finalLoss < teachOut.initialLoss &&
+      teachOut.attentionWeightSumQ16 === 65536 &&
+      serializedAfter.digestHex !== serializedBefore.digestHex,
+    detail: `Loss ${teachOut.initialLoss}->${teachOut.finalLoss} (-${teachOut.lossReductionPct}%), AttnSum=${teachOut.attentionWeightSumQ16}, Digest=${serializedBefore.digestHex}->${serializedAfter.digestHex}`,
+  });
+
+  // 62. Aislamiento ADN Autónomo HELIX + Adjuntos Multimodales + Paquete Certificación ZIP 8 Targets
+  const projReply = generateDeterministicSocraticEngineeringReply({
+    message: 'Crea un sintetizador Audio DSP a 432 Hz con avatar Cauchy 3D certificable',
+    activeProfile: 'SEED_MASTER',
+    matchedCubesSummary: [],
+    attachments: [
+      { name: 'referencia_escena.png', kind: 'image', mimeType: 'image/png', sizeBytes: 48200 },
+      { name: 'voz_actor.wav', kind: 'audio', mimeType: 'audio/wav', sizeBytes: 96400 },
+    ],
+    persistedEpochs: teachOut.epochsTrained,
+  });
+  const certZip = buildHelixCertificationZipBytes({
+    projectTitle: 'Proyecto Audio DSP 432Hz',
+    prompt: 'Crea un sintetizador Audio DSP a 432 Hz',
+    primes: projReply.extractedPrimes,
+    smtStatus: projReply.smtStatus,
+    certificationDigestHex: projReply.certificationDigestHex,
+    q16AttentionSumCheck: projReply.q16AttentionSumCheck,
+    compiledTargets: projReply.compiledTargets,
+    compiledSpecialization: projReply.compiledSpecialization,
+  });
+  const selfInspect = runHelixSelfInspectionAudit({
+    ringNodesCount: 4,
+    persistedLessonsCount: 1,
+    persistedEpochsTrained: teachOut.epochsTrained,
+    persistedWeightsDigestHex: serializedAfter.digestHex,
+  });
+
+  results.push({
+    id: 'helix-dna-isolation-multimodal-and-zip-certification',
+    name: 'Aislamiento ADN HELIX + Adjuntos Multimodales + Certificación ZIP 8 Targets + Auto-Inspección',
+    passed:
+      projReply.sourceEngine === 'helix_autonomous_dna' &&
+      projReply.smtStatus === 'PROVEN_SAT' &&
+      projReply.q16AttentionSumCheck === 65536 &&
+      projReply.compiledTargets.c99.length > 100 &&
+      projReply.compiledTargets.rust.length > 100 &&
+      projReply.compiledTargets.go.length > 100 &&
+      projReply.compiledTargets.smtlib2.includes('check-sat') &&
+      certZip.bytes[0] === 0x50 &&
+      certZip.bytes[1] === 0x4b &&
+      selfInspect.dnaStatus === 'AUTONOMOUS_VERIFIED' &&
+      selfInspect.lawsUnifiedCount === 33 &&
+      selfInspect.totalFusionsExecuted === 560,
+    detail: `Engine=${projReply.sourceEngine}, ZIP=${certZip.filename} (${certZip.bytes.length}B), SMT=${projReply.smtStatus}, SelfAudit=${selfInspect.lawsUnifiedCount}×${selfInspect.totalFusionsExecuted}`,
+  });
+
+  // 63. Clasificación de proyectos interactivos vs preguntas técnicas y síntesis específica C99/Python
+  const qaRes = generateDeterministicSocraticEngineeringReply({
+    message: '¿Por qué HELIX usa enteros Q16.16 sin flotantes?',
+    activeProfile: 'SEED_MASTER',
+    matchedCubesSummary: [],
+  });
+  const orbRes = generateDeterministicSocraticEngineeringReply({
+    message: 'Crea un simulador orbital 3D kepleriano con trayectoria en pantalla',
+    activeProfile: 'SEED_MASTER',
+    matchedCubesSummary: [],
+  });
+  const pidCls = classifyProjectKindAndIntent('Diseña un controlador PID Q16.16 para motor industrial');
+  const gameCls = classifyProjectKindAndIntent('Haz un juego interactivo de colisiones con física');
+
+  results.push({
+    id: 'project-kind-classification-qa-and-spec',
+    name: 'Clasificación de Proyectos Interactivos vs Consulta Técnica y Síntesis Específica',
+    passed:
+      qaRes.intent === 'technical_qa' &&
+      qaRes.replyText.includes('Q16.16') &&
+      orbRes.intent === 'create_project' &&
+      orbRes.projectSpec.kind === 'orbital_3d' &&
+      orbRes.compiledTargets.c99.includes('HELIX_PROJECT_KIND "orbital_3d"') &&
+      orbRes.compiledTargets.python.includes('HELIX_PROJECT_KIND = "orbital_3d"') &&
+      pidCls.kind === 'embedded_pid' &&
+      pidCls.intent === 'create_project' &&
+      gameCls.kind === 'physics_game' &&
+      gameCls.intent === 'create_project',
+    detail: `QA=${qaRes.intent}, Orbital=${orbRes.projectSpec.kind}, PID=${pidCls.kind}, Game=${gameCls.kind}`,
   });
 
   return results;

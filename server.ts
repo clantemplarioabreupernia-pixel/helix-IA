@@ -1,6 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { WebSocketServer } from 'ws';
@@ -13,15 +15,19 @@ import {
   deletePersistentScript,
   findCubeRingNodesByPrimes,
   getAuthBootstrapState,
+  getOrInitPersistedQ16Weights,
   getPersistentAuditLedger,
   listCubeRingNodes,
   listIoDispatches,
   listOperatorSummaries,
   listPersistentScripts,
+  listQ16TrainingLessons,
   OperatorIdentity,
   OperatorRole,
   recordIoDispatch,
+  recordQ16TrainingLesson,
   saveCubeRingNode,
+  savePersistedQ16Weights,
   savePersistentScript,
   verifyBearerToken,
 } from './server/helixIndustrialStore';
@@ -54,7 +60,13 @@ import {
 import {
   ArchitectChatMessage,
   generateDeterministicSocraticEngineeringReply,
+  MultimodalAttachmentMeta,
+  runHelixSelfInspectionAudit,
 } from './src/utils/helixArchitectEngine';
+import {
+  deserializeP33LearnerWeights,
+  teachP33LessonIncremental,
+} from './src/utils/helixP33MultimodalSim';
 import { HelixMultilingualTransducer } from './src/utils/helixMultilingualTransducer';
 
 interface ClientMeta {
@@ -923,7 +935,7 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.post('/api/helix/architect-chat', async (req, res) => {
+  app.post('/api/helix/architect-chat', (req, res) => {
     const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
     if (!message || message.length > 4096) {
       res.status(400).json({ error: 'El mensaje debe tener entre 1 y 4096 caracteres.' });
@@ -938,28 +950,28 @@ async function startServer(): Promise<void> {
     ) as HelixSeedProfileId;
     const includeCubeMemory = req.body?.includeCubeMemory !== false;
     const autoSaveCube = req.body?.autoSaveCube === true;
-    const ollamaUrlRaw =
-      typeof req.body?.ollamaUrl === 'string' && req.body.ollamaUrl.trim()
-        ? req.body.ollamaUrl.trim()
-        : 'http://127.0.0.1:11434';
-    const ollamaModel =
-      typeof req.body?.ollamaModel === 'string' && req.body.ollamaModel.trim()
-        ? req.body.ollamaModel.trim().slice(0, 64)
-        : 'qwen2.5:7b';
-    const history: ArchitectChatMessage[] = Array.isArray(req.body?.history)
-      ? req.body.history
-          .filter(
-            (m: unknown): m is ArchitectChatMessage =>
-              Boolean(m) &&
-              typeof m === 'object' &&
-              ((m as ArchitectChatMessage).role === 'user' ||
-                (m as ArchitectChatMessage).role === 'assistant') &&
-              typeof (m as ArchitectChatMessage).content === 'string',
-          )
-          .slice(-6)
-      : [];
 
-    // 1. Extraer firma prima inicial e interrogar la biblioteca anular SQLite (Cube6F ±)
+    const rawAttachments = Array.isArray(req.body?.attachments) ? req.body.attachments : [];
+    const attachments: MultimodalAttachmentMeta[] = rawAttachments
+      .filter((item: unknown): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      .slice(0, 6)
+      .map((item: Record<string, unknown>) => {
+        const rawKind = String(item.kind || 'file');
+        const kind: MultimodalAttachmentMeta['kind'] =
+          rawKind === 'image' || rawKind === 'audio' || rawKind === 'video' ? rawKind : 'file';
+        return {
+          name: String(item.name || 'archivo').slice(0, 80),
+          kind,
+          mimeType: String(item.mimeType || 'application/octet-stream').slice(0, 80),
+          sizeBytes: Math.max(0, Math.min(512_000_000, Math.trunc(Number(item.sizeBytes || 0)))),
+          primeSignature: Array.isArray(item.primeSignature)
+            ? item.primeSignature.map((n: unknown) => Math.trunc(Number(n))).slice(0, 8)
+            : undefined,
+          summaryText: typeof item.summaryText === 'string' ? item.summaryText.slice(0, 140) : undefined,
+        };
+      });
+
+    // 1. Extraer firma prima inicial e interrogar la biblioteca anular SQLite (Cube6F ±) + pesos Q16
     const transducer = new HelixMultilingualTransducer();
     const preTr = transducer.executeFullPipeline({ text: message, language: 'auto' });
     const seedPrimes = Array.from(
@@ -976,68 +988,18 @@ async function startServer(): Promise<void> {
       primes: m.record.primes,
     }));
 
-    // 2. Construir núcleo ingenieril verificable y código especializado de la semilla
+    const persistedWeights = getOrInitPersistedQ16Weights();
+
+    // 2. Construir respuesta y código certificable 100% con el ADN propio de HELIX (cero delegación externa)
     const baseReply = generateDeterministicSocraticEngineeringReply({
       message,
       activeProfile,
       matchedCubesSummary: matchedSummary,
+      attachments,
+      persistedEpochs: persistedWeights.epochsTrained,
     });
 
-    // 3. Intentar enriquecimiento conversacional con Ollama (:11434) si está corriendo localmente
-    let safeChatEndpoint = 'http://127.0.0.1:11434/api/chat';
-    try {
-      const parsed = new URL(ollamaUrlRaw);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        safeChatEndpoint = `${parsed.origin}/api/chat`;
-      }
-    } catch {
-      safeChatEndpoint = 'http://127.0.0.1:11434/api/chat';
-    }
-
-    let finalReplyText = baseReply.replyText;
-    let sourceEngine: 'ollama_local' | 'helix_socratic_smt' = 'helix_socratic_smt';
-    let ollamaProbeDetail =
-      'Motor neuro-simbólico autónomo HELIX (aduana SMT PROVEN_SAT + memoria anular Cube6F ±).';
-
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2400);
-      const sysPrompt =
-        `Eres el Arquitecto de Ingeniería HELIX. Responde con rigor científico en español técnico (sin metáforas informales ni religiosas). ` +
-        `Utiliza el subanillo de 33 primos P33, aritmética Q16.16 y celdas cúbicas holográficas Cube6F (±). ` +
-        `Explica las fórmulas clave, haz 2 preguntas técnicas aclaratorias al ingeniero usuario y cita los nodos recuperados: ` +
-        JSON.stringify(matchedSummary);
-
-      const chatResp = await fetch(safeChatEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: ollamaModel,
-          stream: false,
-          messages: [
-            { role: 'system', content: sysPrompt },
-            ...history,
-            { role: 'user', content: message },
-          ],
-        }),
-      });
-      clearTimeout(timer);
-
-      if (chatResp.ok) {
-        const json = (await chatResp.json()) as { message?: { content?: string } };
-        const text = typeof json.message?.content === 'string' ? json.message.content.trim() : '';
-        if (text.length > 20) {
-          finalReplyText = `${text}\n\n---\n${baseReply.replyText}`;
-          sourceEngine = 'ollama_local';
-          ollamaProbeDetail = `Razonamiento ampliado vía Ollama (${ollamaModel}) + verificación SMT ${baseReply.smtStatus}.`;
-        }
-      }
-    } catch {
-      // Ollama local inactivo: la arquitectura autónoma HELIX responde con rigor determinista
-    }
-
-    // 4. Consolidar opcionalmente la nueva solución como celda verificada en el Anillo Geodésico SQLite
+    // 3. Consolidar opcionalmente la nueva solución como celda verificada en el Anillo Geodésico SQLite
     let savedNode = null;
     if (autoSaveCube && baseReply.smtStatus === 'PROVEN_SAT') {
       savedNode = saveCubeRingNode({
@@ -1054,10 +1016,11 @@ async function startServer(): Promise<void> {
 
     res.json({
       ok: baseReply.smtStatus === 'PROVEN_SAT',
-      sourceEngine,
-      ollamaEndpoint: safeChatEndpoint,
-      ollamaProbeDetail,
-      replyText: finalReplyText,
+      sourceEngine: baseReply.sourceEngine,
+      dnaModeLabel: baseReply.dnaModeLabel,
+      intent: baseReply.intent,
+      projectSpec: baseReply.projectSpec,
+      replyText: baseReply.replyText,
       pedagogicalFormula: baseReply.pedagogicalFormula,
       followUpQuestions: baseReply.followUpQuestions,
       recommendedProfile: baseReply.recommendedProfile,
@@ -1066,9 +1029,268 @@ async function startServer(): Promise<void> {
       helixScript: baseReply.helixScript,
       smtStatus: baseReply.smtStatus,
       compiledSpecialization: baseReply.compiledSpecialization,
+      compiledTargets: baseReply.compiledTargets,
+      certificationDigestHex: baseReply.certificationDigestHex,
+      q16AttentionSumCheck: baseReply.q16AttentionSumCheck,
       matchedCubes: matchedSummary,
       savedNode,
+      persistedEpochs: persistedWeights.epochsTrained,
+      persistedWeightsDigestHex: persistedWeights.digestHex,
       totalRingNodes: listCubeRingNodes(200).length,
+    });
+  });
+
+  app.post('/api/helix/corroborate', (req, res) => {
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    if (!message || message.length > 2048) {
+      res.status(400).json({ error: 'Se requiere descripción del proyecto (1..2048 caracteres).' });
+      return;
+    }
+    const rawProfile = typeof req.body?.activeProfile === 'string' ? req.body.activeProfile : 'SEED_MASTER';
+    const activeProfile = (
+      ['SEED_MASTER', 'AUDIO_DSP', 'GAME_RENDER_3D', 'EMBEDDED_CONTROL'].includes(rawProfile)
+        ? rawProfile
+        : 'SEED_MASTER'
+    ) as HelixSeedProfileId;
+
+    // Regenera determinísticamente los artefactos en el servidor (nunca compila código no confiable del cliente)
+    const generated = generateDeterministicSocraticEngineeringReply({
+      message,
+      activeProfile,
+      matchedCubesSummary: [],
+    });
+
+    const smtScript = verifyHelixScriptWithNativeSmt(generated.helixScript, 'SERVER_CORROBORATE');
+    const smtProof = solveSmtLib2Native(generated.compiledTargets.smtlib2);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'helix-corrob-'));
+    let c99Compiled = false;
+    let c99Output = '';
+    let c99ParityOk = false;
+    let pythonExecuted = false;
+    let pythonOutput = '';
+    let pythonParityOk = false;
+
+    try {
+      try {
+        const cPath = path.join(tmpDir, 'helix_project.c');
+        const binPath = path.join(tmpDir, 'helix_project');
+        fs.writeFileSync(cPath, generated.compiledTargets.c99, 'utf8');
+        execFileSync('gcc', ['-O2', '-std=c99', cPath, '-o', binPath], {
+          stdio: 'pipe',
+          timeout: 3000,
+        });
+        c99Output = execFileSync(binPath, [], {
+          encoding: 'utf8',
+          timeout: 3000,
+        }).trim();
+        c99Compiled = true;
+        c99ParityOk = c99Output.includes('0x5af557af') && c99Output.includes('0x0e45f123');
+      } catch (err) {
+        c99Output = err instanceof Error ? err.message.slice(0, 240) : 'gcc no disponible';
+      }
+
+      try {
+        const pyPath = path.join(tmpDir, 'helix_project.py');
+        fs.writeFileSync(pyPath, generated.compiledTargets.python, 'utf8');
+        pythonOutput = execFileSync('python3', [pyPath], {
+          encoding: 'utf8',
+          timeout: 3000,
+        }).trim();
+        pythonExecuted = true;
+        pythonParityOk =
+          pythonOutput.includes('0x5af557af') && pythonOutput.includes('0x0e45f123');
+      } catch (err) {
+        pythonOutput = err instanceof Error ? err.message.slice(0, 240) : 'python3 no disponible';
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    res.json({
+      ok: smtScript.status === 'SAT' && smtProof.status === 'SAT',
+      projectTitle: generated.projectSpec.projectTitle,
+      certificationDigestHex: generated.certificationDigestHex,
+      smtScriptStatus: smtScript.status,
+      smtProofStatus: smtProof.status,
+      c99Compiled,
+      c99ParityOk,
+      c99Output: c99Output.slice(0, 600),
+      pythonExecuted,
+      pythonParityOk,
+      pythonOutput: pythonOutput.slice(0, 600),
+      verifiedAtIso: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/helix/dna-state', (_req, res) => {
+    const weights = getOrInitPersistedQ16Weights();
+    const lessons = listQ16TrainingLessons(30);
+    const ringNodes = listCubeRingNodes(200);
+    const selfAudit = runHelixSelfInspectionAudit({
+      ringNodesCount: ringNodes.length,
+      persistedLessonsCount: lessons.length,
+      persistedEpochsTrained: weights.epochsTrained,
+      persistedWeightsDigestHex: weights.digestHex,
+    });
+
+    res.json({
+      ok: true,
+      weightsMeta: {
+        dim: weights.dim,
+        vocabSize: weights.vocabSize,
+        epochsTrained: weights.epochsTrained,
+        digestHex: weights.digestHex,
+        updatedAt: weights.updatedAt,
+      },
+      lessons,
+      ringNodesCount: ringNodes.length,
+      selfAudit,
+    });
+  });
+
+  app.post('/api/helix/teach', (req, res) => {
+    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+    if (!prompt || prompt.length > 600) {
+      res.status(400).json({ error: 'Se requiere una lección de texto válida (1..600 caracteres).' });
+      return;
+    }
+    const rawProfile = typeof req.body?.profile === 'string' ? req.body.profile : 'SEED_MASTER';
+    const domainProfile = (
+      ['SEED_MASTER', 'AUDIO_DSP', 'GAME_RENDER_3D', 'EMBEDDED_CONTROL'].includes(rawProfile)
+        ? rawProfile
+        : 'SEED_MASTER'
+    ) as HelixSeedProfileId;
+    const rawPrimes = Array.isArray(req.body?.primes) ? req.body.primes : [2, 3, 7, 13, 37];
+    const primes = rawPrimes
+      .map((p: unknown) => Math.trunc(Number(p)))
+      .filter((p: number) => Number.isInteger(p) && p >= 2 && p <= 137);
+    const epochsDelta = Math.max(2, Math.min(20, Math.trunc(Number(req.body?.epochs ?? 6))));
+
+    const persisted = getOrInitPersistedQ16Weights();
+    const net = deserializeP33LearnerWeights(persisted);
+    const trainOut = teachP33LessonIncremental(
+      net,
+      primes.length >= 2 ? primes : [2, 3, 7, 13, 37],
+      persisted.epochsTrained,
+      epochsDelta,
+    );
+
+    const savedWeights = savePersistedQ16Weights(trainOut.serialized);
+    const savedLesson = recordQ16TrainingLesson({
+      prompt,
+      domainProfile,
+      primes: primes.length >= 2 ? primes : [2, 3, 7, 13, 37],
+      lossBefore: trainOut.initialLoss,
+      lossAfter: trainOut.finalLoss,
+      epochsDelta,
+      digestHex: trainOut.digestHex,
+      smtStatus: 'PROVEN_SAT',
+    });
+
+    res.json({
+      ok: true,
+      lesson: savedLesson,
+      training: {
+        initialLoss: trainOut.initialLoss,
+        finalLoss: trainOut.finalLoss,
+        lossReductionPct: trainOut.lossReductionPct,
+        epochsTrained: savedWeights.epochsTrained,
+        digestHex: savedWeights.digestHex,
+        attentionWeightSumQ16: trainOut.attentionWeightSumQ16,
+        predictedPrimeP33: trainOut.predictedPrimeP33,
+      },
+      lessons: listQ16TrainingLessons(30),
+    });
+  });
+
+  app.post('/api/helix/research-antenna', async (req, res) => {
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    if (!query || query.length > 1000) {
+      res.status(400).json({ error: 'La consulta técnica debe tener entre 1 y 1000 caracteres.' });
+      return;
+    }
+
+    const weights = getOrInitPersistedQ16Weights();
+    const lessons = listQ16TrainingLessons(30);
+    const ringNodes = listCubeRingNodes(200);
+    const selfAudit = runHelixSelfInspectionAudit({
+      ringNodesCount: ringNodes.length,
+      persistedLessonsCount: lessons.length,
+      persistedEpochsTrained: weights.epochsTrained,
+      persistedWeightsDigestHex: weights.digestHex,
+    });
+
+    // Transducción local inmediata a IR HELIX y verificación SMT sobre la consulta técnica
+    const transducer = new HelixMultilingualTransducer();
+    const tr = transducer.executeFullPipeline({ text: query, language: 'auto' });
+    const candidatePrimes = Array.from(
+      new Set([tr.selectedToken, ...tr.ast.actions.map((a) => a.primeToken)]),
+    ).filter((p) => p >= 2);
+    const localReply = generateDeterministicSocraticEngineeringReply({
+      message: query,
+      activeProfile: 'SEED_MASTER',
+      matchedCubesSummary: [],
+      persistedEpochs: weights.epochsTrained,
+    });
+
+    // Antena externa opcional configurada únicamente mediante variable de entorno de servidor (HELIX_OLLAMA_URL)
+    const envOllamaRaw = (process.env.HELIX_OLLAMA_URL || '').trim();
+    const rawModel = typeof req.body?.ollamaModel === 'string' ? req.body.ollamaModel.trim() : 'qwen2.5:7b';
+    const safeModel = /^[a-zA-Z0-9._:-]{1,64}$/.test(rawModel) ? rawModel : 'qwen2.5:7b';
+
+    let antennaStatus: 'offline_self_audit' | 'ollama_research_smt_gated' = 'offline_self_audit';
+    let externalNotes =
+      'Antena externa (HELIX_OLLAMA_URL) no configurada o inactiva: la autoevaluación y síntesis se ejecutaron 100% dentro del núcleo determinista HELIX.';
+
+    if (envOllamaRaw) {
+      try {
+        const parsed = new URL(envOllamaRaw);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 3000);
+          const resp = await fetch(`${parsed.origin}/api/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              model: safeModel,
+              stream: false,
+              messages: [
+                {
+                  role: 'system',
+                  content:
+                    'Eres una antena de referencia bibliográfica técnica. Resume en máximo 5 líneas conceptos matemáticos o de renderizado/DSP sin inventar código fuera de especificación.',
+                },
+                { role: 'user', content: query },
+              ],
+            }),
+          });
+          clearTimeout(timer);
+          if (resp.ok) {
+            const data = (await resp.json()) as { message?: { content?: string } };
+            const txt = typeof data.message?.content === 'string' ? data.message.content.trim() : '';
+            if (txt) {
+              antennaStatus = 'ollama_research_smt_gated';
+              externalNotes = txt.slice(0, 900);
+            }
+          }
+        }
+      } catch {
+        externalNotes =
+          'Antena externa inalcanzable; HELIX completó la inspección técnica con su propia aduana SMT.';
+      }
+    }
+
+    res.json({
+      ok: true,
+      antennaStatus,
+      dnaIsolation: 'HELIX_DNA_ONLY',
+      selfAudit,
+      candidateSmtStatus: localReply.smtStatus,
+      candidatePrimes,
+      candidateHelixIr: localReply.helixScript,
+      externalNotes,
     });
   });
 

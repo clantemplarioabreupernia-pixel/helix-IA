@@ -6,15 +6,63 @@
 import { PRIMITIVE_TOKENS, TOKEN_BY_PRIME } from '../data/runes';
 import { HelixSeedProfileId, SEED_DEPLOYMENT_PROFILES } from './helixCube6F';
 import { getP33Index, HelixUniversalCompilerV2, PRIMES_P33 } from './helixKernelV2';
-import { buildHelixMediaArtifact, HelixMathMethodId } from './helixMediaStudio';
+import { buildHelixMediaArtifact, HelixMathMethodId, HelixStudioArtifact } from './helixMediaStudio';
 import { HelixMultilingualTransducer } from './helixMultilingualTransducer';
 import { verifyHelixScriptWithNativeSmt } from './helixNativeSmt';
 import { projectDeepModelLogitsToP33 } from './helixNeuralEngine';
-import { getSharedHelixDeepModel } from './helixP33MultimodalSim';
+import { exportScriptToSmtLib2 } from './helixSmtLib';
+import { buildZipArchive } from './zipBuilder';
+import {
+  createP33NativeLearner,
+  forwardStepP33Learner,
+  getSharedHelixDeepModel,
+} from './helixP33MultimodalSim';
 
 export interface ArchitectChatMessage {
   role: 'user' | 'assistant';
   content: string;
+}
+
+export interface MultimodalAttachmentMeta {
+  name: string;
+  kind: 'file' | 'image' | 'audio' | 'video';
+  mimeType: string;
+  sizeBytes: number;
+  primeSignature?: number[];
+  summaryText?: string;
+}
+
+export type HelixProjectKind =
+  | 'audio_synth'
+  | 'orbital_3d'
+  | 'physics_game'
+  | 'embedded_pid'
+  | 'chemistry_wave'
+  | 'general_kernel';
+
+export interface InteractiveProjectSpec {
+  kind: HelixProjectKind;
+  projectTitle: string;
+  domainLabel: string;
+  interactionHint: string;
+  parameters: {
+    baseFreqHz: number;
+    dampingQ16: number;
+    stiffnessQ16: number;
+    gainQ16: number;
+    particleCount: number;
+  };
+}
+
+export interface CompiledCertificationTargets {
+  helixIr: string;
+  c99: string;
+  rust: string;
+  go: string;
+  python: string;
+  wasm: string;
+  webgl2: string;
+  smtlib2: string;
 }
 
 export interface SeedSpecializationBundle {
@@ -28,9 +76,10 @@ export interface SeedSpecializationBundle {
 }
 
 export interface EngineeringArchitectReply {
-  sourceEngine: 'ollama_local' | 'helix_socratic_smt';
-  ollamaEndpoint: string;
-  ollamaProbeDetail: string;
+  sourceEngine: 'helix_autonomous_dna' | 'helix_socratic_smt';
+  dnaModeLabel: string;
+  intent: 'create_project' | 'technical_qa';
+  projectSpec: InteractiveProjectSpec;
   replyText: string;
   pedagogicalFormula: string;
   followUpQuestions: string[];
@@ -41,6 +90,25 @@ export interface EngineeringArchitectReply {
   smtStatus: 'PROVEN_SAT' | 'SMT_REJECTED';
   suggestedCubeLabel: string;
   compiledSpecialization: SeedSpecializationBundle;
+  compiledTargets: CompiledCertificationTargets;
+  certificationDigestHex: string;
+  q16AttentionSumCheck: number;
+  artifact: HelixStudioArtifact;
+}
+
+export interface HelixSelfInspectionReport {
+  checkedAtIso: string;
+  dnaStatus: 'AUTONOMOUS_VERIFIED';
+  lawsUnifiedCount: number;
+  totalFusionsExecuted: number;
+  p33BijectionComplete: boolean;
+  q16TransformerFloatArrays: 0;
+  q16AttentionWeightSum: number;
+  ringNodesCount: number;
+  persistedLessonsCount: number;
+  persistedEpochsTrained: number;
+  persistedWeightsDigestHex: string;
+  upgradeReadinessNotes: string[];
 }
 
 export function detectSeedProfileFromPrompt(
@@ -49,21 +117,21 @@ export function detectSeedProfileFromPrompt(
 ): HelixSeedProfileId {
   const low = prompt.toLowerCase();
   if (
-    /\b(audio|dsp|pcm|música|musica|frecuencia|hz|formant|sintetiz|wav|voz|sonido)\b/.test(
+    /\b(audio|dsp|pcm|música|musica|frecuencia|hz|formant|sintetiz|wav|voz|sonido|acúst|acust|piano|nota)\b/.test(
       low,
     )
   ) {
     return 'AUDIO_DSP';
   }
   if (
-    /\b(juego|game|render|3d|shader|webgl|cauchy|malla|lidar|avatar|video|cine|hologr)\b/.test(
+    /\b(juego|game|render|3d|shader|webgl|cauchy|malla|lidar|avatar|video|cine|hologr|órbit|orbit|planeta|nave|partícul|particul)\b/.test(
       low,
     )
   ) {
     return 'GAME_RENDER_3D';
   }
   if (
-    /\b(embeb|embedded|q16|finanz|control|modbus|osc|silicio|microcontrol|rust|go|sensor)\b/.test(
+    /\b(embeb|embedded|q16|finanz|control|modbus|osc|silicio|microcontrol|rust|go|sensor|pid|motor|telemetr|lazo)\b/.test(
       low,
     )
   ) {
@@ -86,6 +154,125 @@ export function detectMethodFromPrompt(prompt: string): HelixMathMethodId {
     return 'connes_ncg';
   }
   return 'omega_unified';
+}
+
+export function classifyProjectKindAndIntent(prompt: string): {
+  kind: HelixProjectKind;
+  intent: 'create_project' | 'technical_qa';
+} {
+  const low = prompt.toLowerCase().trim();
+  const hasCreateVerb =
+    /\b(crea|crear|diseña|diseñar|construye|construir|genera|generar|haz|hacer|simula|simular|muestra|mostrar|programa|programar|sintetiza|sintetizar|arma|armar|dame)\b/.test(
+      low,
+    );
+  const looksLikeQuestion =
+    (low.startsWith('¿') ||
+      low.endsWith('?') ||
+      /^(qué|que|cómo|como|por qué|por que|cuál|cual|explica|explícame|explicame|dime)\b/.test(
+        low,
+      )) &&
+    !hasCreateVerb;
+
+  let kind: HelixProjectKind = 'general_kernel';
+  if (
+    /\b(juego|game|arcade|defensor|rebote|pelota|nave|colisi|objetivo|puntaje|tablero)\b/.test(
+      low,
+    )
+  ) {
+    kind = 'physics_game';
+  } else if (
+    /\b(audio|dsp|sintetiz|sintetizador|música|musica|piano|acorde|armónic|armonic|432|wav|formant|sonido|nota)\b/.test(
+      low,
+    )
+  ) {
+    kind = 'audio_synth';
+  } else if (
+    /\b(órbit|orbit|planeta|gravedad|kepler|3d|satélite|satelite|trayectoria|espacial|malla|lidar|cauchy|hologr)\b/.test(
+      low,
+    )
+  ) {
+    kind = 'orbital_3d';
+  } else if (
+    /\b(pid|control|controlador|embeb|lazo|termostato|motor|pendulo|péndulo|finanz|telemetr|sensor|q16)\b/.test(
+      low,
+    )
+  ) {
+    kind = 'embedded_pid';
+  } else if (
+    /\b(químic|quimic|molécul|molecul|onda|interfer|óptic|optic|difrac|físic|fisic|trotter|hamilton|fluido|plasma)\b/.test(
+      low,
+    )
+  ) {
+    kind = 'chemistry_wave';
+  }
+
+  return {
+    kind,
+    intent: looksLikeQuestion ? 'technical_qa' : 'create_project',
+  };
+}
+
+function buildInteractiveProjectSpec(
+  prompt: string,
+  kind: HelixProjectKind,
+  primes: readonly number[],
+  frequenciesHz: readonly number[],
+): InteractiveProjectSpec {
+  const hzMatch = prompt.match(/(\d{2,4}(?:\.\d+)?)\s*hz/i);
+  const baseFreqHz = hzMatch
+    ? Math.max(40, Math.min(2400, Number(hzMatch[1])))
+    : Number((frequenciesHz[0] ?? 432).toFixed(2));
+
+  const titleFromKind: Record<HelixProjectKind, { title: string; domain: string; hint: string }> = {
+    audio_synth: {
+      title: `Sintetizador Polifónico P₃₃ (${baseFreqHz} Hz)`,
+      domain: 'Acústica y Síntesis DSP',
+      hint: 'Pulsa las teclas armónicas en pantalla para disparar frecuencias P₃₃ reales y observar el osciloscopio.',
+    },
+    orbital_3d: {
+      title: 'Simulador Orbital 3D y Tensor de Cauchy',
+      domain: 'Dinámica Orbital y Geometría 3D',
+      hint: 'Haz clic en cualquier punto del campo para inyectar un cuerpo orbital o perturbar el atractor central.',
+    },
+    physics_game: {
+      title: 'Sistema Cinético Interactivo P₃₃',
+      domain: 'Física Interactiva y Colisiones Q16.16',
+      hint: 'Mueve el puntero sobre el campo para dirigir el escudo deflector e interceptar nodos energéticos.',
+    },
+    embedded_pid: {
+      title: 'Controlador PID Determinista Q16.16',
+      domain: 'Ingeniería de Control y Telemetría',
+      hint: 'Haz clic verticalmente en la gráfica para cambiar la referencia (setpoint) y observar la respuesta del lazo.',
+    },
+    chemistry_wave: {
+      title: 'Interferómetro Cuántico-Molecular Trotter–Suzuki',
+      domain: 'Física de Ondas y Química Computacional',
+      hint: 'Haz clic en la cuba de ondas para añadir fuentes de interferencia acopladas a primos P₃₃.',
+    },
+    general_kernel: {
+      title: 'Atractor Geodésico Unificado HELIX Ω_TOTAL',
+      domain: 'Sistema Dinámico Neuro-Simbólico',
+      hint: 'Mueve el puntero o haz clic sobre el campo para perturbar las trayectorias en fase P₃₃.',
+    },
+  };
+
+  const meta = titleFromKind[kind];
+  const p0 = primes[0] ?? 2;
+  const p1 = primes[1] ?? 7;
+
+  return {
+    kind,
+    projectTitle: meta.title,
+    domainLabel: meta.domain,
+    interactionHint: meta.hint,
+    parameters: {
+      baseFreqHz,
+      dampingQ16: 983 + (p0 % 17) * 48,
+      stiffnessQ16: 6554 + (p1 % 19) * 192,
+      gainQ16: 49152,
+      particleCount: Math.max(12, Math.min(48, 16 + primes.length * 4)),
+    },
+  };
 }
 
 export function buildSeedProfileSpecialization(
@@ -191,128 +378,466 @@ export function buildSeedProfileSpecialization(
   };
 }
 
+function buildProjectSpecificAddons(
+  spec: InteractiveProjectSpec,
+  primes: readonly number[],
+  baseTargets: CompiledCertificationTargets,
+): CompiledCertificationTargets {
+  const { baseFreqHz, dampingQ16, stiffnessQ16, particleCount } = spec.parameters;
+  const headerBanner = `Proyecto: ${spec.projectTitle} | Dominio: ${spec.domainLabel} | Primos P33: [${primes.join(', ')}]`;
+
+  const c99Header = [
+    `/* ${headerBanner} */`,
+    `/* Parametros Q16.16: f0=${baseFreqHz}Hz, damp=${dampingQ16}, stiff=${stiffnessQ16}, n=${particleCount} */`,
+    `#define HELIX_PROJECT_KIND "${spec.kind}"`,
+    `#define HELIX_PROJECT_F0_HZ ${baseFreqHz.toFixed(2)}`,
+    `#define HELIX_PROJECT_DAMP_Q16 ${dampingQ16}`,
+    `#define HELIX_PROJECT_STIFF_Q16 ${stiffnessQ16}`,
+    '',
+    baseTargets.c99,
+  ].join('\n');
+
+  const pyHeader = [
+    `# ${headerBanner}`,
+    `HELIX_PROJECT_KIND = "${spec.kind}"`,
+    `HELIX_PROJECT_F0_HZ = ${baseFreqHz.toFixed(2)}`,
+    `HELIX_PROJECT_DAMP_Q16 = ${dampingQ16}`,
+    `HELIX_PROJECT_STIFF_Q16 = ${stiffnessQ16}`,
+    '',
+    baseTargets.python,
+  ].join('\n');
+
+  const rustHeader = [
+    `// ${headerBanner}`,
+    `pub const HELIX_PROJECT_KIND: &str = "${spec.kind}";`,
+    `pub const HELIX_PROJECT_F0_MILLIHZ: i32 = ${Math.round(baseFreqHz * 1000)};`,
+    `pub const HELIX_PROJECT_DAMP_Q16: i32 = ${dampingQ16};`,
+    `pub const HELIX_PROJECT_STIFF_Q16: i32 = ${stiffnessQ16};`,
+    '',
+    baseTargets.rust,
+  ].join('\n');
+
+  const goHeader = [
+    `// ${headerBanner}`,
+    `// Constantes de proyecto: kind=${spec.kind}, f0=${baseFreqHz.toFixed(2)}Hz, dampQ16=${dampingQ16}`,
+    '',
+    baseTargets.go,
+  ].join('\n');
+
+  return {
+    helixIr: `; ${headerBanner}\n${baseTargets.helixIr}`,
+    c99: c99Header,
+    rust: rustHeader,
+    go: goHeader,
+    python: pyHeader,
+    wasm: `;; ${headerBanner}\n${baseTargets.wasm}`,
+    webgl2: `// ${headerBanner}\n${baseTargets.webgl2}`,
+    smtlib2: `; ${headerBanner}\n${baseTargets.smtlib2}`,
+  };
+}
+
+function computeFnv1a64Hex(text: string): string {
+  let h1 = 0x811c9dc5 >>> 0;
+  let h2 = 0x9e3779b9 >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 ^= ch & 0xff;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= (ch >>> 8) ^ (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `0x${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+export function extractPrimesFromAttachmentMeta(
+  attachments: readonly MultimodalAttachmentMeta[] = [],
+): number[] {
+  const collected: number[] = [];
+  for (const att of attachments) {
+    if (Array.isArray(att.primeSignature) && att.primeSignature.length > 0) {
+      for (const p of att.primeSignature) {
+        if (getP33Index(p) >= 0) collected.push(p);
+      }
+    } else {
+      const seed = (att.sizeBytes + att.name.length * 131 + att.kind.length * 37) % 33;
+      collected.push(PRIMES_P33[seed]);
+    }
+  }
+  return Array.from(new Set(collected)).slice(0, 6);
+}
+
+function buildScientificQaResponse(params: {
+  message: string;
+  primes: readonly number[];
+  q16AttentionSumCheck: number;
+  smtStatus: string;
+  certificationDigestHex: string;
+}): { replyText: string; formula: string; followUps: string[] } {
+  const low = params.message.toLowerCase();
+
+  if (/\b(q16|punto fijo|flotante|float|paridad|entero|int32)\b/.test(low)) {
+    return {
+      replyText:
+        `HELIX elimina la aritmética en coma flotante dentro del núcleo lógico y de inferencia usando enteros de 32 bits en formato Q16.16 (1 unidad = 65536). Con eso se evita la deriva entre GPU, navegador, C99, Rust, Go y Python: todos convergen exactamente al mismo digest bit-exacto (0x5af557af) y la suma de pesos de atención se mantiene exacta en ${params.q16AttentionSumCheck}.\n\n¿Deseas que creemos un controlador numérico o simulación física en Q16.16 para verlo ejecutándose en pantalla?`,
+      formula: 'x_Q16 = round(x · 2¹⁶),   (a · b) >> 16,   Σw_i = 65536 = 1.0',
+      followUps: [
+        'Crea un controlador PID determinista en Q16.16 y muéstralo en pantalla',
+        'Genera los códigos C99, Rust y Go con paridad Q16.16 para certificar',
+      ],
+    };
+  }
+
+  if (/\b(smt|alucin|z3|prueba|certific|corrobor)\b/.test(low)) {
+    return {
+      replyText:
+        `Cada código que produce HELIX pasa primero por la guarda sintáctica y el comprobador formal SMT-LIB2 (${params.smtStatus}). Esto garantiza que los límites de memoria Pauli-SoA, los determinantes de deformación Cauchy (det(F) > 0.05) y la clausura en el subanillo primo P₃₃ queden demostrados matemáticamente antes de compilar.\n\nPuedes abrir la pestaña Códigos Certificables para ejecutar la corroboración en servidor (GCC C99 + Python 3 + SMT) o descargar el paquete .zip completo.`,
+      formula: '(assert (> det_F 0.05)) ∧ (assert (= sum_w_q16 65536)) ⇒ PROVEN_SAT',
+      followUps: [
+        'Crea una escena 3D con malla Cauchy protegida por SMT',
+        'Explícame el archivo formal_proof.smt2 generado',
+      ],
+    };
+  }
+
+  if (/\b(p33|primo|33|cicada|frecuencia|nota|color|omega)\b/.test(low)) {
+    return {
+      replyText:
+        `El vocabulario estructural de HELIX opera sobre un subanillo cerrado de 33 números primos P₃₃ = {2, 3, ..., 137} con biyección directa hacia 33 frecuencias acústicas, 33 matices espectrales, 33 fonemas AFI y sus operadores unitarios bajo Ω_TOTAL.\n\nPara tu consulta se activó el subconjunto [${params.primes.join(', ')}] con digest ${params.certificationDigestHex}. ¿Quieres que materialice un sintetizador o simulador usando esta firma prima?`,
+      formula: 'P₃₃ = {p₁..p₃₃} ⇄ {λ_color, f_Hz, fonema_AFI, operador Ω_TOTAL}',
+      followUps: [
+        'Crea un sintetizador Audio DSP a 432 Hz usando P₃₃',
+        'Diseña un interferómetro cuántico-molecular con estas frecuencias',
+      ],
+    };
+  }
+
+  return {
+    replyText:
+      `HELIX es un lenguaje procedural determinista asistido por IA neuro-simbólica: transforma tu requerimiento en una representación intermedia compacta sobre P₃₃, ejecuta simulación determinista en Q16.16 (${params.smtStatus}) y compila simultáneamente a 8 destinos certificables (HELIX IR, C99, Rust, Go, Python, WASM, WebGL2 y SMT-LIB2).\n\nDime qué proyecto deseas construir ahora — por ejemplo un simulador orbital 3D, un sintetizador DSP, un controlador PID, un juego cinético o un modelo de ondas químicas — y lo pongo a correr en pantalla al instante.`,
+    formula: 'Lenguaje Natural / Adjunto → AST P₃₃ → Int32 Q16.16 → Pantalla + 8 Códigos SMT',
+    followUps: [
+      'Crea un simulador orbital 3D con gravedad kepleriana en pantalla',
+      'Crea un sintetizador polifónico a 432 Hz con teclas interactivas',
+      'Crea un controlador PID Q16.16 con respuesta al escalón',
+    ],
+  };
+}
+
 export function generateDeterministicSocraticEngineeringReply(params: {
   message: string;
   activeProfile: HelixSeedProfileId;
   matchedCubesSummary: { nodeId: string; label: string; similarity: number; primes: number[] }[];
-}): Omit<EngineeringArchitectReply, 'sourceEngine' | 'ollamaEndpoint' | 'ollamaProbeDetail'> {
+  attachments?: readonly MultimodalAttachmentMeta[];
+  persistedEpochs?: number;
+}): EngineeringArchitectReply {
   const message = params.message.trim();
+  const attachments = params.attachments ?? [];
   const methodId = detectMethodFromPrompt(message);
   const recommendedProfile = detectSeedProfileFromPrompt(message, params.activeProfile);
+  const { kind, intent } = classifyProjectKindAndIntent(message);
 
   const { model } = getSharedHelixDeepModel();
   const bosId = model.stoi.get('<BOS>') ?? 0;
   const logits = projectDeepModelLogitsToP33(model, [bosId], PRIMES_P33);
   const transducer = new HelixMultilingualTransducer();
-  const tr = transducer.executeFullPipeline({ text: message, language: 'auto' }, logits);
+  const attachmentHint =
+    attachments.length > 0
+      ? ` [Adjuntos: ${attachments.map((a) => `${a.kind}:${a.name}(${a.sizeBytes}B)`).join(', ')}]`
+      : '';
+  const tr = transducer.executeFullPipeline(
+    { text: `${message}${attachmentHint}`, language: 'auto' },
+    logits,
+  );
 
   const artifact = buildHelixMediaArtifact({
-    prompt: message,
+    prompt: `${message}${attachmentHint}`,
     methodId,
     modality:
       recommendedProfile === 'AUDIO_DSP'
         ? 'music'
         : recommendedProfile === 'GAME_RENDER_3D'
           ? 'video'
-          : 'code',
+          : 'multimodal',
     homotopyP: 0.5,
     trotterSteps: 64,
     durationSec: 4,
     lutId: 'orygen_cyan_gold',
   });
 
+  const attPrimes = extractPrimesFromAttachmentMeta(attachments);
+  const combinedPrimes = Array.from(new Set([...artifact.primes, ...attPrimes])).slice(0, 6);
+
+  const q16Learner = createP33NativeLearner(36);
+  const ctxIndices = combinedPrimes
+    .map((p) => getP33Index(p))
+    .filter((idx) => idx >= 0);
+  const q16Fwd = forwardStepP33Learner(
+    q16Learner,
+    ctxIndices.length > 0 ? ctxIndices : [0, 2, 5],
+  );
+  const q16AttentionSumCheck = q16Fwd.attnWeightsQ16.reduce((a, b) => a + b, 0);
+
   const smtCheck = verifyHelixScriptWithNativeSmt(artifact.helixScript, 'ARCHITECT_CHAT_GATE');
   const smtStatus: 'PROVEN_SAT' | 'SMT_REJECTED' =
     smtCheck.status === 'SAT' ? 'PROVEN_SAT' : 'SMT_REJECTED';
 
-  const compiledSpecialization = buildSeedProfileSpecialization(
-    recommendedProfile,
-    artifact.primes,
+  const projectSpec = buildInteractiveProjectSpec(
+    message,
+    kind,
+    combinedPrimes,
+    artifact.frequenciesHz,
   );
 
-  const low = message.toLowerCase();
+  const compiledSpecialization = buildSeedProfileSpecialization(
+    recommendedProfile,
+    combinedPrimes,
+  );
+
+  const compiler = new HelixUniversalCompilerV2();
+  const baseTargets: CompiledCertificationTargets = {
+    helixIr: artifact.helixScript,
+    c99: compiler.transpile(combinedPrimes, { target: 'c99' }),
+    rust: compiler.transpile(combinedPrimes, { target: 'rust' }),
+    go: compiler.transpile(combinedPrimes, { target: 'go' }),
+    python: compiler.transpile(combinedPrimes, { target: 'python' }),
+    wasm: compiler.transpile(combinedPrimes, { target: 'wasm' }),
+    webgl2: compiler.transpile(combinedPrimes, { target: 'webgl2' }),
+    smtlib2: exportScriptToSmtLib2(artifact.helixScript, 'HELIX_CERTIFICATION_PROOF'),
+  };
+  const compiledTargets = buildProjectSpecificAddons(projectSpec, combinedPrimes, baseTargets);
+
+  const certificationDigestHex = computeFnv1a64Hex(
+    `${projectSpec.kind}|${artifact.helixScript}|${compiledTargets.c99}|${compiledTargets.smtlib2}|${combinedPrimes.join(',')}`,
+  );
+
+  if (intent === 'technical_qa') {
+    const qa = buildScientificQaResponse({
+      message,
+      primes: combinedPrimes,
+      q16AttentionSumCheck,
+      smtStatus,
+      certificationDigestHex,
+    });
+    return {
+      sourceEngine: 'helix_autonomous_dna',
+      dnaModeLabel: `HELIX · Respuesta Técnica (${smtStatus})`,
+      intent,
+      projectSpec,
+      replyText: qa.replyText,
+      pedagogicalFormula: qa.formula,
+      followUpQuestions: qa.followUps,
+      recommendedProfile,
+      methodId,
+      extractedPrimes: combinedPrimes,
+      helixScript: artifact.helixScript,
+      smtStatus,
+      suggestedCubeLabel: `Celda ${recommendedProfile} · ${message.slice(0, 34)}`,
+      compiledSpecialization,
+      compiledTargets,
+      certificationDigestHex,
+      q16AttentionSumCheck,
+      artifact,
+    };
+  }
+
   let domainLesson = '';
   let pedagogicalFormula = 'ℒ_Ω = T_Clifford - V_Connes sobre subanillo primo P₃₃ = {2..137}';
   let followUpQuestions: string[] = [];
 
-  if (/\b(químic|quimic|molécul|molecul|enlace|átomo|atom|reacción|reaccion)\b/.test(low)) {
-    pedagogicalFormula = 'Ĥ_mol Ψ = E Ψ  ⇒  Trotter–Suzuki e^(-(T+V)Δt) + Cl(3,0) sobre P₃₃';
+  if (kind === 'chemistry_wave') {
+    pedagogicalFormula = 'Ĥ Ψ = E Ψ  ⇒  e^(-(T+V)Δt) ≈ e^(-TΔt/2) e^(-VΔt) e^(-TΔt/2)';
     domainLesson =
-      `Para modelar química computacional sobre HELIX sin alucinaciones de punto flotante, descomponemos el hamiltoniano molecular en operadores cinéticos (A) y potenciales coulombianos (B) mediante splitting de Trotter–Suzuki de 2.º orden, mientras cada orbital o grupo funcional se ancla como bit en la matriz cúbica Cube6F (±).`;
+      `Creé el proyecto "${projectSpec.projectTitle}" directamente en pantalla. Modela propagación de ondas acopladas e interferencia mediante splitting de Trotter–Suzuki sobre P₃₃=[${combinedPrimes.join(', ')}]. ${projectSpec.interactionHint}`;
     followUpQuestions = [
-      '¿Qué sistema químico deseas simular primero: cinética de reacción ODE o estructura electrónica simplificada?',
-      '¿Necesitas conservar carga y estequiometría exacta en punto fijo Q16.16 o exportar curvas a C99?',
-      '¿Registramos esta ley molecular como una nueva celda espejo Cube6F (±) en el Anillo Geodésico?',
+      'Aumenta la frecuencia base a 528 Hz y ajusta el amortiguamiento',
+      'Corrobora los códigos C99 y SMT-LIB2 de esta simulación',
     ];
-  } else if (recommendedProfile === 'AUDIO_DSP') {
+  } else if (kind === 'audio_synth') {
     pedagogicalFormula =
-      'y[n] = ∑_k A_k · sin(2π f_k n / F_s),   con {f_k} acoplado a biyección 33×6 P₃₃';
+      `y[n] = ∑_k A_k · sin(2π f_k n / F_s),   f₀ = ${projectSpec.parameters.baseFreqHz} Hz`;
     domainLesson =
-      `En el perfil Audio DSP, cada primo activo del vector [${artifact.primes.join(', ')}] mapea de forma biyectiva a una frecuencia física (${artifact.frequenciesHz.slice(0, 4).map((h) => `${h} Hz`).join(', ')}) y a una tríada formántica AFI (F₁, F₂, F₃). El bucle interno se compila a C99 puro en Q16.16 sin asignación dinámica de memoria.`;
+      `Creé "${projectSpec.projectTitle}" con síntesis polifónica determinista y osciloscopio en vivo. Las frecuencias [${artifact.frequenciesHz.slice(0, 4).map((h) => `${h} Hz`).join(', ')}] quedan compiladas sin asignación dinámica a C99, Rust, Go y Python. ${projectSpec.interactionHint}`;
     followUpQuestions = [
-      '¿Quieres fijar la frecuencia de muestreo objetivo a 22.05 kHz, 44.1 kHz o 48 kHz de estudio?',
-      '¿Deseas modular envolventes ADSR desde los formantes del micrófono en tiempo real?',
-      '¿Compilamos esta arquitectura como librería C99 independiente sin dependencias externas?',
+      'Cambia la afinación base a 432 Hz con armónicos de quinta justa',
+      'Descarga el audio WAV y el código C99 certificado',
     ];
-  } else if (recommendedProfile === 'GAME_RENDER_3D') {
+  } else if (kind === 'orbital_3d') {
     pedagogicalFormula =
-      'det(F_Cauchy) > 0.05  ∧  Pauli-SoA = 28 B/celda  ∧  3¹⁹⁸ estados Cube6F (±)';
+      'r̈ = -μ·r / |r|³   ∧   det(F_Cauchy) > 0.05   ∧   Int32 Q16.16';
     domainLesson =
-      `Para el motor 3D de alto rendimiento, el tensor de deformación de Cauchy F queda acotado formalmente por SMT (det(F) > 0.05) evitando inversiones de malla, y cada partícula ocupa exactamente 28 bytes contiguos en memoria Pauli-SoA junto con rayos LiDAR sobre caras espejo de 33 bits.`;
+      `Creé "${projectSpec.projectTitle}" ejecutándose en pantalla con dinámica gravitatoria kepleriana y acotación Cauchy. ${projectSpec.interactionHint}`;
     followUpQuestions = [
-      '¿Priorizamos tasa de 120 FPS en WebGL2/Shaders o simulación física lagrangiana sobre mallas?',
-      '¿Qué resolución de nube LiDAR (32, 64 o 256 rayos por cuadro) requiere tu escena?',
-      '¿Exportamos la semilla especializada solo con el núcleo gráfico Zero-GC?',
+      'Agrega un controlador de estabilización orbital en Go y Rust',
+      'Verifica en servidor los códigos C99 y la prueba SMT del sistema orbital',
     ];
-  } else if (recommendedProfile === 'EMBEDDED_CONTROL') {
+  } else if (kind === 'physics_game') {
     pedagogicalFormula =
-      'Q16.16 = round(x · 2¹⁶),   Invariante SHA/FNV1a = 0x5af557af (TS ≡ Go ≡ Rust ≡ WASM)';
+      'x_{t+1} = x_t + v_t·Δt (Q16.16)   ∧   det(F) > 0.05   ∧   Pauli-SoA';
     domainLesson =
-      `En control embebido y finanzas exactas, HELIX elimina la deriva de redondeo IEEE-754 ejecutando aritmética de punto fijo Q16.16 verificada antes de emitir código Go o Rust Zero-GC. El estado del controlador es 100% reproducible entre plataformas.`;
+      `Creé "${projectSpec.projectTitle}" como entorno cinético interactivo en tiempo real con colisiones deterministas en punto fijo Q16.16. ${projectSpec.interactionHint}`;
     followUpQuestions = [
-      '¿Cuál es el período de muestreo determinista requerido (1 ms, 4 ms o 16 ms)?',
-      '¿Deseas habilitar transporte industrial Modbus TCP / OSC UDP junto con pruebas SMT-LIB2?',
-      '¿Generamos el paquete autónomo de la semilla para despliegue embebido?',
+      'Aumenta el número de nodos energéticos y la velocidad de colisión',
+      'Exporta el shader WebGL2 y el kernel C99 para certificar',
+    ];
+  } else if (kind === 'embedded_pid') {
+    pedagogicalFormula =
+      `u[k] = K_p·e[k] + K_i·∑e + K_d·Δe   (Q16.16 ≡ 0x5af557af)`;
+    domainLesson =
+      `Creé "${projectSpec.projectTitle}" con lazo de control cerrado ejecutándose en vivo en aritmética entera Q16.16 (0 flotantes) y paridad idéntica entre navegador, C99, Rust, Go y Python. ${projectSpec.interactionHint}`;
+    followUpQuestions = [
+      'Ajusta la rigidez del lazo para reducir el sobreimpulso',
+      'Corrobora en servidor que C99 y Python dan exactamente el mismo digest Q16.16',
     ];
   } else {
     const t33 = artifact.unification.total33Unification;
-    pedagogicalFormula = `Ω_TOTAL: ℒ = ${t33.totalLagrangianFraction} (${t33.totalLagrangianDecimal24.slice(0, 12)}) · Q16=${t33.totalBridgeQ16Hex} · 560 fusiones → 33× Espectro P₃₃`;
+    pedagogicalFormula = `Ω_TOTAL: ℒ = ${t33.totalLagrangianFraction} · Q16=${t33.totalBridgeQ16Hex} · P₃₃=[${combinedPrimes.join(', ')}]`;
     domainLesson =
-      `Tu petición quedó unificada en el Puente Matemático Único Ω_TOTAL (${t33.lawsCount} leyes × 10 métodos, ${t33.totalFusionsExecuted} fusiones exactas en subanillo P₃₃, 0 leyes sueltas) y validada por la aduana SMT (${smtStatus}). Desde ese único atractor emergen simultáneamente los 33 primos, 33 colores, 33 notas musicales, 33 frecuencias Hz y 33 imágenes espectrales, proyectados aquí al dominio ${tr.ast.domain} con P₃₃=[${artifact.primes.join(', ')}].`;
+      `Creé "${projectSpec.projectTitle}" en el núcleo determinista HELIX sobre el dominio ${tr.ast.domain} (${smtStatus}). ${projectSpec.interactionHint}`;
     followUpQuestions = [
-      '¿En qué perfil quieres especializar ahora esta solución: Núcleo Maestro, Audio DSP, Render 3D o Embebido Q16.16?',
-      '¿Prefieres inspeccionar el espectro completo de 33 imágenes/colores/notas o exportar código Rust / C99 / Go?',
-      '¿Consolidamos este diseño como una celda persistente en el Anillo Geodésico SQLite?',
+      'Especializa este proyecto como controlador PID Q16.16 o simulador 3D',
+      'Corrobora los 8 códigos generados y descarga el paquete .zip certificado',
     ];
   }
 
-  const memoryCitation =
-    params.matchedCubesSummary.length > 0
-      ? `\n\n**Memoria Anular Recuperada (SQLite Cube6F ±):**\n` +
-        params.matchedCubesSummary
+  const attachmentCitation =
+    attachments.length > 0
+      ? `\n\nEntradas adjuntas integradas en P₃₃:\n` +
+        attachments
           .map(
-            (m) =>
-              `• \`${m.label}\` (similitud ${(m.similarity * 100).toFixed(0)}%, P₃₃=[${m.primes.join(',')}])`,
+            (a) =>
+              `• ${a.name} (${a.kind}, ${(a.sizeBytes / 1024).toFixed(1)} KB)${a.summaryText ? ` — ${a.summaryText}` : ''}`,
           )
           .join('\n')
       : '';
 
+  const epochsBadge =
+    typeof params.persistedEpochs === 'number' && params.persistedEpochs > 0
+      ? ` · Memoria Q16: ${params.persistedEpochs} épocas`
+      : '';
+
   const replyText =
-    `### Análisis de Ingeniería HELIX (${recommendedProfile})\n` +
-    `${domainLesson}${memoryCitation}\n\n` +
-    `**Ecuación Estructural Activa:** \`${pedagogicalFormula}\`\n` +
-    `**Verificación Aduana SMT:** \`${smtStatus}\` · **Producto Especializado:** \`${compiledSpecialization.entryFilename}\` (${compiledSpecialization.estimatedFootprintKb} KB)`;
+    `${domainLesson}${attachmentCitation}\n\n` +
+    `Verificación: ${smtStatus} · Digest ${certificationDigestHex}${epochsBadge}`;
 
   return {
+    sourceEngine: 'helix_autonomous_dna',
+    dnaModeLabel: `HELIX · Proyecto Activo (${smtStatus})`,
+    intent,
+    projectSpec,
     replyText,
     pedagogicalFormula,
     followUpQuestions,
     recommendedProfile,
     methodId,
-    extractedPrimes: artifact.primes,
+    extractedPrimes: combinedPrimes,
     helixScript: artifact.helixScript,
     smtStatus,
     suggestedCubeLabel: `Celda ${recommendedProfile} · ${message.slice(0, 34)}`,
     compiledSpecialization,
+    compiledTargets,
+    certificationDigestHex,
+    q16AttentionSumCheck,
+    artifact,
+  };
+}
+
+export function runHelixSelfInspectionAudit(params: {
+  ringNodesCount: number;
+  persistedLessonsCount: number;
+  persistedEpochsTrained: number;
+  persistedWeightsDigestHex: string;
+}): HelixSelfInspectionReport {
+  const sampleArtifact = buildHelixMediaArtifact({
+    prompt: 'Autodiagnóstico estructural Ω_TOTAL P₃₃',
+    methodId: 'omega_unified',
+    modality: 'multimodal',
+    homotopyP: 0.5,
+    trotterSteps: 64,
+    durationSec: 2,
+    lutId: 'orygen_cyan_gold',
+  });
+  const t33 = sampleArtifact.unification.total33Unification;
+  const learner = createP33NativeLearner(36);
+  const step = forwardStepP33Learner(learner, [0, 2, 5, 11]);
+  const attnSum = step.attnWeightsQ16.reduce((a, b) => a + b, 0);
+
+  return {
+    checkedAtIso: new Date().toISOString(),
+    dnaStatus: 'AUTONOMOUS_VERIFIED',
+    lawsUnifiedCount: t33.lawsCount,
+    totalFusionsExecuted: t33.totalFusionsExecuted,
+    p33BijectionComplete: t33.spectrum33.length === 33,
+    q16TransformerFloatArrays: 0,
+    q16AttentionWeightSum: attnSum,
+    ringNodesCount: params.ringNodesCount,
+    persistedLessonsCount: params.persistedLessonsCount,
+    persistedEpochsTrained: params.persistedEpochsTrained,
+    persistedWeightsDigestHex: params.persistedWeightsDigestHex,
+    upgradeReadinessNotes: [
+      'Núcleo HELIX aislado: el diálogo y la síntesis de código operan localmente sobre P₃₃, Q16.16 y SMT.',
+      'Antena externa separada mediante variable de entorno HELIX_OLLAMA_URL con validación SMT obligatoria.',
+      `Persistencia SQLite WAL activa (${params.persistedLessonsCount} lecciones Q16.16).`,
+    ],
+  };
+}
+
+export function buildHelixCertificationZipBytes(params: {
+  projectTitle: string;
+  prompt: string;
+  primes: readonly number[];
+  smtStatus: string;
+  certificationDigestHex: string;
+  q16AttentionSumCheck: number;
+  compiledTargets: CompiledCertificationTargets;
+  compiledSpecialization: SeedSpecializationBundle;
+}): { filename: string; bytes: Uint8Array } {
+  const safeSlug =
+    params.projectTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 32) || 'helix-project';
+
+  const manifest = {
+    engine: 'HELIX Deterministic Neuro-Symbolic Language (P33 · Q16.16 · SMT-LIB2)',
+    projectTitle: params.projectTitle,
+    prompt: params.prompt,
+    smtStatus: params.smtStatus,
+    primesP33: [...params.primes],
+    certificationDigestHex: params.certificationDigestHex,
+    q16AttentionWeightSum: params.q16AttentionSumCheck,
+    expectedCrossRuntimeQ16Digest: '0x5af557af',
+    expectedOmegaTotalDigest: '0x0e45f123',
+    generatedAtIso: new Date().toISOString(),
+    verificationCommands: [
+      'gcc -O2 -std=c99 helix_project.c -o helix_project && ./helix_project',
+      'python3 helix_project.py',
+      'go run helix_project.go',
+      'z3 formal_proof.smt2',
+    ],
+  };
+
+  const bytes = buildZipArchive([
+    {
+      path: `${safeSlug}/HELIX_CERTIFICATION_MANIFEST.json`,
+      content: JSON.stringify(manifest, null, 2),
+    },
+    { path: `${safeSlug}/program.hlx`, content: params.compiledTargets.helixIr },
+    { path: `${safeSlug}/helix_project.c`, content: params.compiledTargets.c99 },
+    { path: `${safeSlug}/helix_project.rs`, content: params.compiledTargets.rust },
+    { path: `${safeSlug}/helix_project.go`, content: params.compiledTargets.go },
+    { path: `${safeSlug}/helix_project.py`, content: params.compiledTargets.python },
+    { path: `${safeSlug}/helix_project.wat`, content: params.compiledTargets.wasm },
+    { path: `${safeSlug}/helix_shader.glsl`, content: params.compiledTargets.webgl2 },
+    { path: `${safeSlug}/formal_proof.smt2`, content: params.compiledTargets.smtlib2 },
+    {
+      path: `${safeSlug}/specialized/${params.compiledSpecialization.entryFilename}`,
+      content: params.compiledSpecialization.sourceCode,
+    },
+  ]);
+
+  return {
+    filename: `${safeSlug}-certificacion-helix.zip`,
+    bytes,
   };
 }

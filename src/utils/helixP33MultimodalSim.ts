@@ -761,6 +761,105 @@ function trainP33NativeLearner(
   };
 }
 
+export interface SerializedP33LearnerWeights {
+  dim: number;
+  vocabSize: number;
+  epochsTrained: number;
+  digestHex: string;
+  embedQ16: number[];
+  wMixQ16: number[];
+  wOutQ16: number[];
+  bOutQ16: number[];
+}
+
+export function computeP33WeightsDigest(net: P33NativeAttentionLearner): string {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < Math.min(128, net.wOutQ16.length); i++) {
+    h ^= net.wOutQ16[i] & 0xffff;
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  for (let i = 0; i < Math.min(64, net.embedQ16.length); i++) {
+    h ^= net.embedQ16[i] & 0xffff;
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return '0x' + h.toString(16).padStart(8, '0');
+}
+
+export function serializeP33LearnerWeights(
+  net: P33NativeAttentionLearner,
+  epochsTrained: number,
+): SerializedP33LearnerWeights {
+  return {
+    dim: net.dim,
+    vocabSize: net.vocabSize,
+    epochsTrained,
+    digestHex: computeP33WeightsDigest(net),
+    embedQ16: Array.from(net.embedQ16),
+    wMixQ16: Array.from(net.wMixQ16),
+    wOutQ16: Array.from(net.wOutQ16),
+    bOutQ16: Array.from(net.bOutQ16),
+  };
+}
+
+export function deserializeP33LearnerWeights(
+  raw: SerializedP33LearnerWeights,
+): P33NativeAttentionLearner {
+  const dim = Math.max(8, Math.min(128, Math.floor(raw.dim || 36)));
+  const vocabSize = 33;
+  const fallback = createP33NativeLearner(dim);
+  if (
+    raw.embedQ16?.length === vocabSize * dim &&
+    raw.wMixQ16?.length === dim * dim &&
+    raw.wOutQ16?.length === dim * vocabSize &&
+    raw.bOutQ16?.length === vocabSize
+  ) {
+    return {
+      dim,
+      vocabSize,
+      embedQ16: Int32Array.from(raw.embedQ16.map((v) => clampQ16(Number(v) || 0))),
+      wMixQ16: Int32Array.from(raw.wMixQ16.map((v) => clampQ16(Number(v) || 0))),
+      wOutQ16: Int32Array.from(raw.wOutQ16.map((v) => clampQ16(Number(v) || 0))),
+      bOutQ16: Int32Array.from(raw.bOutQ16.map((v) => clampQ16(Number(v) || 0))),
+    };
+  }
+  return fallback;
+}
+
+export function teachP33LessonIncremental(
+  net: P33NativeAttentionLearner,
+  primesSequence: readonly number[],
+  currentEpochs: number,
+  epochsToTrain = 8,
+): {
+  initialLoss: number;
+  finalLoss: number;
+  lossReductionPct: number;
+  epochsTrained: number;
+  digestHex: string;
+  attentionWeightSumQ16: number;
+  predictedPrimeP33: number;
+  serialized: SerializedP33LearnerWeights;
+} {
+  const safePrimes = primesSequence.filter((p) => getP33Index(p) >= 0);
+  const seq = safePrimes.length >= 2 ? safePrimes : [2, 7, 13, 37, 137];
+  const res = trainP33NativeLearner(net, [seq], Math.max(1, Math.min(40, epochsToTrain)));
+  const nextEpochs = currentEpochs + Math.max(1, Math.min(40, epochsToTrain));
+  const attnSum = res.lastAttentionWeightsQ16.reduce((a, b) => a + b, 0);
+  const serialized = serializeP33LearnerWeights(net, nextEpochs);
+  return {
+    initialLoss: res.initialLoss,
+    finalLoss: res.finalLoss,
+    lossReductionPct: Number(
+      (((res.initialLoss - res.finalLoss) / Math.max(1e-6, res.initialLoss)) * 100).toFixed(1),
+    ),
+    epochsTrained: nextEpochs,
+    digestHex: serialized.digestHex,
+    attentionWeightSumQ16: attnSum,
+    predictedPrimeP33: res.lastPredictedPrime,
+    serialized,
+  };
+}
+
 /**
  * Ejecuta el ejercicio experimental completo: Deep Learning puro sobre factorización de 33 primos,
  * proyección simultánea a 33 colores, 33 notas musicales/Hz, imagen espectral RGBA 96x96,

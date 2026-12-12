@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  createP33NativeLearner,
+  SerializedP33LearnerWeights,
+  serializeP33LearnerWeights,
+} from '../src/utils/helixP33MultimodalSim';
+import {
   encodePrimesToConjugateCube,
   HelixSeedProfileId,
 } from '../src/utils/helixCube6F';
@@ -146,6 +151,29 @@ db.exec(`
     cid_sha256 TEXT NOT NULL,
     prev_cid TEXT NOT NULL,
     helix_script TEXT NOT NULL,
+    smt_status TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS helix_q16_weights (
+    model_id TEXT PRIMARY KEY,
+    dim INTEGER NOT NULL,
+    vocab_size INTEGER NOT NULL,
+    epochs_trained INTEGER NOT NULL,
+    digest_hex TEXT NOT NULL,
+    weights_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS helix_q16_lessons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    prompt TEXT NOT NULL,
+    domain_profile TEXT NOT NULL,
+    primes_json TEXT NOT NULL,
+    loss_before REAL NOT NULL,
+    loss_after REAL NOT NULL,
+    epochs_delta INTEGER NOT NULL,
+    digest_hex TEXT NOT NULL,
     smt_status TEXT NOT NULL,
     created_at TEXT NOT NULL
   );
@@ -939,4 +967,173 @@ export function findCubeRingNodesByPrimes(
     })
     .sort((a, b) => b.similarity - a.similarity || b.overlapCount - a.overlapCount)
     .slice(0, topK);
+}
+
+export interface PersistedQ16LessonRecord {
+  id: number;
+  prompt: string;
+  domainProfile: HelixSeedProfileId;
+  primes: number[];
+  lossBefore: number;
+  lossAfter: number;
+  epochsDelta: number;
+  digestHex: string;
+  smtStatus: string;
+  createdAt: string;
+}
+
+export function getOrInitPersistedQ16Weights(): SerializedP33LearnerWeights & { updatedAt: string } {
+  const row = db
+    .prepare(
+      `SELECT dim, vocab_size, epochs_trained, digest_hex, weights_json, updated_at
+       FROM helix_q16_weights WHERE model_id = ?`,
+    )
+    .get('helix_p33_q16_primary') as
+    | {
+        dim: number;
+        vocab_size: number;
+        epochs_trained: number;
+        digest_hex: string;
+        weights_json: string;
+        updated_at: string;
+      }
+    | undefined;
+
+  if (row) {
+    try {
+      const parsed = JSON.parse(row.weights_json) as SerializedP33LearnerWeights;
+      return {
+        ...parsed,
+        dim: Number(row.dim),
+        vocabSize: Number(row.vocab_size),
+        epochsTrained: Number(row.epochs_trained),
+        digestHex: String(row.digest_hex),
+        updatedAt: String(row.updated_at),
+      };
+    } catch {
+      // Fallback below if malformed
+    }
+  }
+
+  const net = createP33NativeLearner(36);
+  const serialized = serializeP33LearnerWeights(net, 0);
+  const now = new Date().toISOString();
+  savePersistedQ16Weights(serialized);
+  return { ...serialized, updatedAt: now };
+}
+
+export function savePersistedQ16Weights(
+  weights: SerializedP33LearnerWeights,
+): SerializedP33LearnerWeights & { updatedAt: string } {
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO helix_q16_weights (
+      model_id, dim, vocab_size, epochs_trained, digest_hex, weights_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(model_id) DO UPDATE SET
+      dim = excluded.dim,
+      vocab_size = excluded.vocab_size,
+      epochs_trained = excluded.epochs_trained,
+      digest_hex = excluded.digest_hex,
+      weights_json = excluded.weights_json,
+      updated_at = excluded.updated_at`,
+  ).run(
+    'helix_p33_q16_primary',
+    weights.dim,
+    weights.vocabSize,
+    weights.epochsTrained,
+    weights.digestHex,
+    JSON.stringify(weights),
+    now,
+  );
+  return { ...weights, updatedAt: now };
+}
+
+export function recordQ16TrainingLesson(params: {
+  prompt: string;
+  domainProfile: HelixSeedProfileId;
+  primes: readonly number[];
+  lossBefore: number;
+  lossAfter: number;
+  epochsDelta: number;
+  digestHex: string;
+  smtStatus: 'PROVEN_SAT' | 'SMT_REJECTED';
+}): PersistedQ16LessonRecord {
+  const cleanPrompt = params.prompt.trim().slice(0, 400);
+  const safePrimes = Array.from(
+    new Set(params.primes.filter((p) => Number.isInteger(p) && p >= 2)),
+  ).slice(0, 33);
+  const now = new Date().toISOString();
+  const info = db
+    .prepare(
+      `INSERT INTO helix_q16_lessons (
+        prompt, domain_profile, primes_json, loss_before, loss_after, epochs_delta, digest_hex, smt_status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      cleanPrompt,
+      params.domainProfile,
+      JSON.stringify(safePrimes),
+      params.lossBefore,
+      params.lossAfter,
+      params.epochsDelta,
+      params.digestHex,
+      params.smtStatus,
+      now,
+    );
+
+  return {
+    id: Number(info.lastInsertRowid),
+    prompt: cleanPrompt,
+    domainProfile: params.domainProfile,
+    primes: safePrimes,
+    lossBefore: params.lossBefore,
+    lossAfter: params.lossAfter,
+    epochsDelta: params.epochsDelta,
+    digestHex: params.digestHex,
+    smtStatus: params.smtStatus,
+    createdAt: now,
+  };
+}
+
+export function listQ16TrainingLessons(limit = 40): PersistedQ16LessonRecord[] {
+  const rows = db
+    .prepare(
+      `SELECT id, prompt, domain_profile, primes_json, loss_before, loss_after, epochs_delta, digest_hex, smt_status, created_at
+       FROM helix_q16_lessons ORDER BY id DESC LIMIT ?`,
+    )
+    .all(Math.max(1, Math.min(200, limit))) as unknown as {
+    id: number;
+    prompt: string;
+    domain_profile: HelixSeedProfileId;
+    primes_json: string;
+    loss_before: number;
+    loss_after: number;
+    epochs_delta: number;
+    digest_hex: string;
+    smt_status: string;
+    created_at: string;
+  }[];
+
+  return rows.map((r) => {
+    let primes: number[] = [];
+    try {
+      const parsed = JSON.parse(r.primes_json);
+      if (Array.isArray(parsed)) primes = parsed.map((n) => Number(n));
+    } catch {
+      primes = [2, 3, 7];
+    }
+    return {
+      id: Number(r.id),
+      prompt: String(r.prompt),
+      domainProfile: r.domain_profile,
+      primes,
+      lossBefore: Number(r.loss_before),
+      lossAfter: Number(r.loss_after),
+      epochsDelta: Number(r.epochs_delta),
+      digestHex: String(r.digest_hex),
+      smtStatus: String(r.smt_status),
+      createdAt: String(r.created_at),
+    };
+  });
 }

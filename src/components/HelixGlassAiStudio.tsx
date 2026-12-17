@@ -44,8 +44,12 @@ import { HelixSeedProfileId } from '../utils/helixCube6F';
 import {
   HelixStudioArtifact,
   renderHelixProceduralFrame,
-  synthesizeHelixProceduralWav,
 } from '../utils/helixMediaStudio';
+import { LocalMediaPayload } from '../utils/helixModelIngestor';
+import {
+  createHelixLiveAudioSession,
+  synthesizeHelixUltraStereoWav,
+} from '../utils/helixUltraAudio';
 import { playFrequencySequence } from '../utils/audio';
 import { triggerZipDownload } from '../utils/zipBuilder';
 import { HelixInteractiveProjectStage } from './HelixInteractiveProjectStage';
@@ -159,11 +163,11 @@ function createInitialWelcomeTurn(
     id: 'welcome-helix-seed',
     role: 'assistant',
     text:
-      'Soy HELIX. Describe el sistema, simulación, sintetizador, controlador Q16.16 o escena 3D que deseas construir.\n\nCuando me pides un proyecto lo ejecuto directamente en pantalla y genero sus 8 códigos fuente junto con su prueba formal SMT-LIB2 para corroborar y certificar.',
+      'Soy HELIX, el lenguaje determinista semilla para construir motores y aplicaciones propias.\n\nDescribe el sistema, escena 6D, set de TV, sintetizador o controlador Q16.16 que quieres crear: compilo su código fuente en 8 lenguajes con prueba formal SMT-LIB2 y ejecuto en pantalla su vista de verificación.',
     formula: initialBuild.pedagogicalFormula,
     followUpQuestions: [
+      'Crea un personaje presentador de TV con traje azul y set de noticias',
       'Crea un sintetizador Audio DSP a 432 Hz con teclas interactivas',
-      'Crea un simulador orbital 3D kepleriano en pantalla',
       'Crea un controlador PID determinista en Q16.16 con gráfica de escalón',
     ],
     smtStatus: initialBuild.smtStatus,
@@ -187,7 +191,8 @@ export function HelixGlassAiStudio({
   const initialBuild = useMemo(
     () =>
       generateDeterministicSocraticEngineeringReply({
-        message: 'Crea un atractor geodésico orbital 3D en HELIX sobre P₃₃ y Q16.16',
+        message:
+          'Crea un estudio cinematográfico 6D ORYGEN con Cube6F (±), dispersión Cauchy PBR y audio espacial 48 kHz',
         activeProfile: 'SEED_MASTER',
         matchedCubesSummary: [],
       }),
@@ -196,6 +201,9 @@ export function HelixGlassAiStudio({
 
   const [prompt, setPrompt] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<MultimodalAttachmentMeta[]>([]);
+  const pendingPayloadsRef = useRef<LocalMediaPayload[]>([]);
+  const createdObjectUrlsRef = useRef<string[]>([]);
+  const [activeMediaPayload, setActiveMediaPayload] = useState<LocalMediaPayload | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [activeArtifact, setActiveArtifact] = useState<HelixStudioArtifact>(initialBuild.artifact);
@@ -244,9 +252,10 @@ export function HelixGlassAiStudio({
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   const [audioUrl, setAudioUrl] = useState<string>('');
-  const [audioMeta, setAudioMeta] = useState<{ kb: number; sampleRate: number }>({
+  const [audioMeta, setAudioMeta] = useState<{ kb: number; sampleRate: number; channels: number }>({
     kb: 0,
-    sampleRate: 22050,
+    sampleRate: 48000,
+    channels: 2,
   });
 
   const [micActive, setMicActive] = useState(false);
@@ -292,6 +301,12 @@ export function HelixGlassAiStudio({
     setCorrobResult(null);
     setPrompt('');
     setPendingAttachments([]);
+    pendingPayloadsRef.current = [];
+    setActiveMediaPayload(null);
+    for (const u of createdObjectUrlsRef.current) {
+      URL.revokeObjectURL(u);
+    }
+    createdObjectUrlsRef.current = [];
   }, [resetSignal, initialBuild]);
 
   useEffect(() => {
@@ -301,13 +316,14 @@ export function HelixGlassAiStudio({
   }, [chatHistory, chatLoading]);
 
   useEffect(() => {
-    const synth = synthesizeHelixProceduralWav(activeArtifact);
+    const synth = synthesizeHelixUltraStereoWav(activeArtifact, 48000);
     const blob = new Blob([synth.wavBytes.buffer as ArrayBuffer], { type: 'audio/wav' });
     const nextUrl = URL.createObjectURL(blob);
     setAudioUrl(nextUrl);
     setAudioMeta({
       kb: Number((synth.byteLength / 1024).toFixed(1)),
       sampleRate: synth.sampleRate,
+      channels: synth.channels,
     });
     return () => {
       URL.revokeObjectURL(nextUrl);
@@ -319,6 +335,10 @@ export function HelixGlassAiStudio({
       if (pcmRafRef.current) cancelAnimationFrame(pcmRafRef.current);
       audioStreamRef.current?.getTracks().forEach((t) => t.stop());
       audioCtxRef.current?.close().catch(() => undefined);
+      for (const u of createdObjectUrlsRef.current) {
+        URL.revokeObjectURL(u);
+      }
+      createdObjectUrlsRef.current = [];
     };
   }, []);
 
@@ -361,8 +381,17 @@ export function HelixGlassAiStudio({
     if (fileList.length === 0) return;
 
     const processed: MultimodalAttachmentMeta[] = [];
+    const newPayloads: LocalMediaPayload[] = [];
     for (const file of fileList) {
       const mime = file.type || 'application/octet-stream';
+      const lowerName = file.name.toLowerCase();
+      const is3DModel =
+        lowerName.endsWith('.glb') ||
+        lowerName.endsWith('.gltf') ||
+        lowerName.endsWith('.obj') ||
+        lowerName.endsWith('.stl') ||
+        lowerName.endsWith('.ply');
+
       const kind: MultimodalAttachmentMeta['kind'] = mime.startsWith('image/')
         ? 'image'
         : mime.startsWith('audio/')
@@ -371,8 +400,21 @@ export function HelixGlassAiStudio({
             ? 'video'
             : 'file';
 
-      let summaryText = `${file.type || 'binario'} · ${Math.max(1, Math.round(file.size / 1024))} KB`;
-      if (kind === 'file' && file.size <= 128_000) {
+      let summaryText = `${file.type || (is3DModel ? 'modelo-3d' : 'binario')} · ${Math.max(1, Math.round(file.size / 1024))} KB`;
+      let objectUrl: string | undefined;
+      let arrayBuffer: ArrayBuffer | undefined;
+      let textContent: string | undefined;
+
+      if (kind === 'image' || kind === 'video') {
+        objectUrl = URL.createObjectURL(file);
+        createdObjectUrlsRef.current.push(objectUrl);
+      } else if (is3DModel && file.size <= 32_000_000) {
+        if (lowerName.endsWith('.obj')) {
+          textContent = await file.text();
+        } else {
+          arrayBuffer = await file.arrayBuffer();
+        }
+      } else if (kind === 'file' && file.size <= 128_000) {
         try {
           const textSample = (await file.text()).slice(0, 100).replace(/\s+/g, ' ');
           if (textSample) summaryText = `Extracto: "${textSample}"`;
@@ -380,6 +422,20 @@ export function HelixGlassAiStudio({
           // Keep metadata summary
         }
       }
+
+      if (is3DModel || kind === 'image' || kind === 'video') {
+        newPayloads.push({
+          id: `${file.name}_${file.size}_${Date.now()}`,
+          name: file.name,
+          kind: is3DModel ? 'model3d' : kind,
+          mimeType: mime,
+          sizeBytes: file.size,
+          objectUrl,
+          arrayBuffer,
+          textContent,
+        });
+      }
+
       processed.push({
         name: file.name,
         kind,
@@ -389,6 +445,10 @@ export function HelixGlassAiStudio({
       });
     }
 
+    if (newPayloads.length > 0) {
+      pendingPayloadsRef.current = [...pendingPayloadsRef.current, ...newPayloads].slice(-4);
+      setActiveMediaPayload(newPayloads[newPayloads.length - 1]);
+    }
     setPendingAttachments((prev) => [...prev, ...processed].slice(0, 6));
     e.target.value = '';
   };
@@ -399,7 +459,12 @@ export function HelixGlassAiStudio({
     if (!overrideText) setPrompt('');
 
     const attachedForTurn = [...pendingAttachments];
+    const payloadsForTurn = [...pendingPayloadsRef.current];
     setPendingAttachments([]);
+    pendingPayloadsRef.current = [];
+    if (payloadsForTurn.length > 0) {
+      setActiveMediaPayload(payloadsForTurn[payloadsForTurn.length - 1]);
+    }
 
     const userMsg: ChatTurnItem = {
       id: `usr_${Date.now().toString(36)}`,
@@ -729,8 +794,18 @@ export function HelixGlassAiStudio({
   const handleRecordWebmVideo = () => {
     const canvas = projectCanvasRef.current;
     if (!canvas || typeof MediaRecorder === 'undefined') return;
-    const stream = canvas.captureStream(30);
-    const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+
+    const videoStream = canvas.captureStream(60);
+    const liveAudio = createHelixLiveAudioSession(activeArtifact, { muteSpeakers: false });
+    const combinedTracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
+    if (liveAudio) {
+      combinedTracks.push(...liveAudio.mediaStream.getAudioTracks());
+    }
+    const stream = new MediaStream(combinedTracks);
+    const preferredMime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
+      ? 'video/webm;codecs=vp9,opus'
+      : 'video/webm';
+    const recorder = new MediaRecorder(stream, { mimeType: preferredMime });
     const chunks: BlobPart[] = [];
     setRecordingWebm(true);
     setIsPlaying(true);
@@ -739,11 +814,12 @@ export function HelixGlassAiStudio({
       if (e.data.size > 0) chunks.push(e.data);
     };
     recorder.onstop = () => {
+      liveAudio?.stop();
       const blob = new Blob(chunks, { type: 'video/webm' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${activeArtifact.id}.webm`;
+      a.download = `${activeArtifact.id}_60fps_48khz.webm`;
       a.click();
       URL.revokeObjectURL(url);
       setRecordingWebm(false);
@@ -751,7 +827,7 @@ export function HelixGlassAiStudio({
     recorder.start();
     window.setTimeout(() => {
       if (recorder.state !== 'inactive') recorder.stop();
-    }, 3500);
+    }, 3600);
   };
 
   const selectTurnProject = (turn: ChatTurnItem, stage: WorkspaceStageTab) => {
@@ -969,7 +1045,7 @@ export function HelixGlassAiStudio({
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/*,audio/*,video/*,.txt,.json,.hlx,.c,.h,.rs,.go,.py,.ts,.smt2,.glb,.obj"
+            accept="image/*,audio/*,video/*,.glb,.gltf,.obj,.stl,.ply,.txt,.json,.hlx,.c,.h,.rs,.go,.py,.ts,.smt2"
             onChange={(e) => void handleSelectFiles(e)}
             className="hidden"
           />
@@ -1059,6 +1135,7 @@ export function HelixGlassAiStudio({
                 artifact={activeArtifact}
                 isPlaying={isPlaying}
                 canvasRef={projectCanvasRef}
+                activeMediaPayload={activeMediaPayload}
                 onTimeSample={setSimTimeSec}
               />
 
@@ -1095,7 +1172,7 @@ export function HelixGlassAiStudio({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 disabled:opacity-50 whitespace-nowrap"
                   >
                     <Film className="h-3.5 w-3.5" />
-                    {recordingWebm ? 'Grabando...' : 'WebM'}
+                    {recordingWebm ? 'Grabando A/V...' : 'WebM A/V'}
                   </button>
                   <button
                     type="button"
@@ -1103,7 +1180,7 @@ export function HelixGlassAiStudio({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 whitespace-nowrap"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    WAV ({audioMeta.kb} KB)
+                    WAV 48kHz ({audioMeta.kb} KB)
                   </button>
                 </div>
 

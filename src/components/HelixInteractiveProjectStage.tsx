@@ -6,13 +6,16 @@
 import { MutableRefObject, useEffect, useRef, useState } from 'react';
 import { InteractiveProjectSpec } from '../utils/helixArchitectEngine';
 import { HelixStudioArtifact } from '../utils/helixMediaStudio';
+import { LocalMediaPayload } from '../utils/helixModelIngestor';
 import { playFrequencySequence } from '../utils/audio';
+import { HelixCinema6DViewport } from './HelixCinema6DViewport';
 
 interface HelixInteractiveProjectStageProps {
   projectSpec: InteractiveProjectSpec;
   artifact: HelixStudioArtifact;
   isPlaying: boolean;
   canvasRef: MutableRefObject<HTMLCanvasElement | null>;
+  activeMediaPayload?: LocalMediaPayload | null;
   onTimeSample?: (tSec: number) => void;
 }
 
@@ -48,12 +51,22 @@ export function HelixInteractiveProjectStage({
   artifact,
   isPlaying,
   canvasRef,
+  activeMediaPayload,
   onTimeSample,
 }: HelixInteractiveProjectStageProps) {
   const [probeCoords, setProbeCoords] = useState<{ x: number; y: number } | null>(null);
   const [simTimeSec, setSimTimeSec] = useState(0);
   const [hudMetric, setHudMetric] = useState<string>('');
   const [activeNoteIdx, setActiveNoteIdx] = useState<number | null>(null);
+
+  const use3dCinemaStage =
+    projectSpec.kind === 'cinema_6d' ||
+    Boolean(
+      activeMediaPayload &&
+        (activeMediaPayload.kind === 'model3d' ||
+          activeMediaPayload.kind === 'image' ||
+          activeMediaPayload.kind === 'video'),
+    );
 
   // Mutable simulation states inside refs for smooth 60 FPS loop without React churn
   const orbitsRef = useRef<OrbitBody[]>([]);
@@ -146,8 +159,9 @@ export function HelixInteractiveProjectStage({
     ];
   }, [projectSpec, artifact]);
 
-  // Main animation loop tailored to projectSpec.kind
+  // Main animation loop tailored to projectSpec.kind (2D interactive domains)
   useEffect(() => {
+    if (use3dCinemaStage) return;
     let rafId = 0;
     let disposed = false;
     let lastTs = performance.now();
@@ -449,7 +463,20 @@ export function HelixInteractiveProjectStage({
       disposed = true;
       cancelAnimationFrame(rafId);
     };
-  }, [projectSpec, artifact, isPlaying, canvasRef, onTimeSample, activeNoteIdx]);
+  }, [projectSpec, artifact, isPlaying, canvasRef, onTimeSample, activeNoteIdx, use3dCinemaStage]);
+
+  if (use3dCinemaStage) {
+    return (
+      <HelixCinema6DViewport
+        projectSpec={projectSpec}
+        artifact={artifact}
+        isPlaying={isPlaying}
+        canvasRef={canvasRef}
+        activeMediaPayload={activeMediaPayload}
+        onTimeSample={onTimeSample}
+      />
+    );
+  }
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

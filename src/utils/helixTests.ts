@@ -246,6 +246,17 @@ import {
   generateDeterministicSocraticEngineeringReply,
   runHelixSelfInspectionAudit,
 } from './helixArchitectEngine';
+import { synthesizeHelixUltraStereoWav } from './helixUltraAudio';
+import { buildProceduralCube6FCinemaSpecs } from './helixModelIngestor';
+import { parseCharacterStudioSpec } from './helixCharacterStudio';
+import {
+  buildPhotorealCinemaLanguageSpec,
+  createProceduralPbrTextureSet,
+} from './helixPhotorealCinema';
+import {
+  buildHyperAnatomyLanguageSpec,
+  createSculptedHumanHeadGeometry,
+} from './helixHyperHumanAnatomy';
 import {
   AutomatonStateV2,
   buildHelixTransducerWasmBinary,
@@ -2822,6 +2833,149 @@ export function runHelixTestSuite(): TestCaseResult[] {
       gameCls.kind === 'physics_game' &&
       gameCls.intent === 'create_project',
     detail: `QA=${qaRes.intent}, Orbital=${orbRes.projectSpec.kind}, PID=${pidCls.kind}, Game=${gameCls.kind}`,
+  });
+
+  // 64. Audio Espacial Estéreo 48 kHz + Formantes F₁/F₂/F₃ + Dispersión Cauchy
+  const cineReply = generateDeterministicSocraticEngineeringReply({
+    message: 'Crea un estudio cinematográfico 6D ORYGEN PBR con audio espacial 48 kHz',
+    activeProfile: 'SEED_MASTER',
+    matchedCubesSummary: [],
+  });
+  const ultraWav = synthesizeHelixUltraStereoWav(cineReply.artifact, 48000);
+  const ultraRiffTag = String.fromCharCode(...ultraWav.wavBytes.slice(0, 4));
+  const ultraWaveTag = String.fromCharCode(...ultraWav.wavBytes.slice(8, 12));
+
+  results.push({
+    id: 'ultra-audio-48khz-stereo-cauchy-formants',
+    name: 'Síntesis Acústica Estéreo 48 kHz + Formantes Vocales F₁/F₂/F₃ + Dispersión Cauchy',
+    passed:
+      ultraRiffTag === 'RIFF' &&
+      ultraWaveTag === 'WAVE' &&
+      ultraWav.sampleRate === 48000 &&
+      ultraWav.channels === 2 &&
+      ultraWav.byteLength > 380000 &&
+      ultraWav.peakAmplitude > 0.1 &&
+      ultraWav.cauchyDispersionIndices[2] > ultraWav.cauchyDispersionIndices[1] &&
+      ultraWav.cauchyDispersionIndices[1] > ultraWav.cauchyDispersionIndices[0],
+    detail: `WAV=${ultraRiffTag}/${ultraWaveTag} ${ultraWav.sampleRate}Hz ${ultraWav.channels}ch (${ultraWav.byteLength}B), Peak=${ultraWav.peakAmplitude}, Cauchy=[${ultraWav.cauchyDispersionIndices.join(', ')}]`,
+  });
+
+  // 65. Clasificación Cinema 6D ORYGEN + Blueprint Volumétrico Cube6F (±) y Densidad A₂
+  const cineCls = classifyProjectKindAndIntent(
+    'Imprime este personaje en 6D con escenario PBR y WebGL2',
+  );
+  const cineBlueprint = buildProceduralCube6FCinemaSpecs(
+    cineReply.extractedPrimes,
+    cineReply.artifact.frequenciesHz,
+  );
+
+  results.push({
+    id: 'cinema-6d-classification-and-cube6f-blueprint',
+    name: 'Clasificación Cinema 6D / Impresora 6D + Blueprint Volumétrico Cube6F (±)',
+    passed:
+      cineReply.projectSpec.kind === 'cinema_6d' &&
+      cineReply.smtStatus === 'PROVEN_SAT' &&
+      cineReply.compiledTargets.c99.includes('HELIX_PROJECT_KIND "cinema_6d"') &&
+      cineReply.compiledTargets.python.includes('HELIX_PROJECT_KIND = "cinema_6d"') &&
+      cineReply.compiledTargets.smtlib2.includes('check-sat') &&
+      cineCls.kind === 'cinema_6d' &&
+      cineCls.intent === 'create_project' &&
+      cineBlueprint.orbitalNodesCount === 33 &&
+      cineBlueprint.rigJointsCount === 24 &&
+      cineBlueprint.packingEfficiencyA2 > 0.90,
+    detail: `Kind=${cineReply.projectSpec.kind}, Orbitals=${cineBlueprint.orbitalNodesCount}, Rig=${cineBlueprint.rigJointsCount}, η(A₂)=${cineBlueprint.packingEfficiencyA2}`,
+  });
+
+  // 66. Generador Paramétrico de Personajes Articulados Rig24 + Set de Televisión en Lenguaje HELIX
+  const tvReply = generateDeterministicSocraticEngineeringReply({
+    message: 'Crea un personaje presentador de TV con traje azul y set de noticias',
+    activeProfile: 'SEED_MASTER',
+    matchedCubesSummary: [],
+  });
+  const tvPresenterSpec = parseCharacterStudioSpec(
+    'Crea un personaje presentador de TV con traje azul y set de noticias',
+    cineReply.extractedPrimes,
+    cineReply.artifact.colorsHex,
+  );
+  const robotSpec = parseCharacterStudioSpec(
+    'Genera un personaje robot androide dorado con micrófono',
+    [2, 7, 13],
+    ['#06b6d4'],
+  );
+
+  results.push({
+    id: 'character-studio-tv-set-rig24-parametric',
+    name: 'Generador Paramétrico de Personaje Rig24 y Set TV en Código Semilla HELIX',
+    passed:
+      tvReply.projectSpec.kind === 'cinema_6d' &&
+      tvReply.smtStatus === 'PROVEN_SAT' &&
+      tvReply.compiledTargets.helixIr.includes('SCENE_DIRECTIVE mode=tv_studio') &&
+      tvReply.compiledTargets.c99.includes('#define HELIX_RIG24_JOINTS 24') &&
+      tvReply.compiledTargets.c99.includes('#define HELIX_TV_SET_ENABLED 1') &&
+      tvReply.compiledTargets.rust.includes('pub const HELIX_RIG24_JOINTS: u32 = 24;') &&
+      tvReply.compiledTargets.python.includes('HELIX_TV_SET_ENABLED = True') &&
+      tvPresenterSpec.mode === 'tv_studio' &&
+      tvPresenterSpec.includeTvSet &&
+      tvPresenterSpec.hasMicrophone &&
+      tvPresenterSpec.primaryColorHex === '#1d4ed8' &&
+      tvPresenterSpec.jointCount === 24 &&
+      robotSpec.mode === 'character' &&
+      robotSpec.archetype === 'cyber_robot' &&
+      robotSpec.accentColorHex === '#f59e0b' &&
+      robotSpec.hasVisor,
+    detail: `TVMode=${tvPresenterSpec.mode} (${tvPresenterSpec.primaryColorHex}), C99/Rust/Py Rig24=OK, Robot=${robotSpec.archetype}`,
+  });
+
+  // 67. Óptica Cinematográfica Fotorrealista Determinista + Micro-Mapas PBR en Código Semilla
+  const photorealOptics = buildPhotorealCinemaLanguageSpec([2, 7, 13, 37], 432);
+  const slateMaps = createProceduralPbrTextureSet('obsidian_slate', 137, 64, 4);
+  const slateBytes = slateMaps.roughnessMap.image.data as Uint8Array;
+  let slateMin = 255;
+  let slateMax = 0;
+  for (let i = 0; i < slateBytes.length; i += 4) {
+    if (slateBytes[i] < slateMin) slateMin = slateBytes[i];
+    if (slateBytes[i] > slateMax) slateMax = slateBytes[i];
+  }
+  slateMaps.dispose();
+
+  results.push({
+    id: 'photoreal-cinema-language-and-optical-spec',
+    name: 'Óptica Cinematográfica Determinista (EV/Kelvin/Cauchy) + Micro-Mapas PBR',
+    passed:
+      photorealOptics.exposureEv >= 1.1 &&
+      photorealOptics.keyKelvin === 5400 &&
+      photorealOptics.rimKelvin === 8200 &&
+      photorealOptics.anamorphicDispersion > 0.002 &&
+      tvReply.compiledTargets.c99.includes('#define HELIX_EXPOSURE_EV') &&
+      tvReply.compiledTargets.c99.includes('#define HELIX_ANAMORPHIC_DISP') &&
+      tvReply.compiledTargets.helixIr.includes('kelvin=[5400,8200]') &&
+      slateBytes.length === 64 * 64 * 4 &&
+      slateMax > slateMin + 40,
+    detail: `EV=${photorealOptics.exposureEv}, Disp=${photorealOptics.anamorphicDispersion}, SlateRoughRange=[${slateMin}..${slateMax}]`,
+  });
+
+  // 68. Escultura Anatómica SDF 72x64 + Piel GLSL SSS + Emisión DNA en Lenguaje HELIX
+  const anatSpec68 = buildHyperAnatomyLanguageSpec([2, 7, 13, 37], '#06b6d4');
+  const sculptedHeadGeom = createSculptedHumanHeadGeometry();
+  const headPosCount = sculptedHeadGeom.attributes.position.count;
+  const headNormCount = sculptedHeadGeom.attributes.normal.count;
+  sculptedHeadGeom.dispose();
+
+  results.push({
+    id: 'hyper-human-sdf-anatomy-sss-and-language-dna',
+    name: 'Escultura Anatómica SDF 72x64 + Piel SSS + ADN Anatómico en Lenguaje HELIX',
+    passed:
+      headPosCount > 4500 &&
+      headNormCount === headPosCount &&
+      anatSpec68.corneaIor === 1.4 &&
+      anatSpec68.hairStrandsCount === 28 &&
+      anatSpec68.handFingersPerHand === 5 &&
+      tvReply.compiledTargets.helixIr.includes('ANATOMY_SDF_SSS mesh=72x64') &&
+      tvReply.compiledTargets.c99.includes('#define HELIX_ANATOMY_SDF_U 72') &&
+      tvReply.compiledTargets.c99.includes('#define HELIX_HAIR_STRANDS 28') &&
+      tvReply.compiledTargets.rust.includes('pub const HELIX_ANATOMY_SDF_U: u32 = 72;') &&
+      tvReply.compiledTargets.python.includes('HELIX_ANATOMY_SDF_RES = (72, 64)'),
+    detail: `HeadVerts=${headPosCount}, Strands=${anatSpec68.hairStrandsCount}, CorneaIOR=${anatSpec68.corneaIor}`,
   });
 
   return results;

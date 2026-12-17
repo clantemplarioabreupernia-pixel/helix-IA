@@ -4,10 +4,10 @@
 .DESCRIPTION
     Permite continuar desarrollando, verificando, compilando y ejecutando el sistema HELIX
     directamente desde Windows PowerShell sin depender de créditos en la nube:
-      1. Verifica TypeScript y las 60 pruebas deterministas (Q16.16, Ω_TOTAL, Cube6F±, Transformer Int32).
+      1. Verifica TypeScript y las 68 pruebas deterministas (Q16.16, Ω_TOTAL, Cube6F±, Transformer Int32, Cinema 6D & Anatomía SDF).
       2. Exporta el runtime nativo Go 1.22+ (Zero-GC) y obligaciones formales SMT-LIBv2 (.smt2).
-      3. Arranca el servidor local HELIX (:3000) con persistencia SQLite WAL y puente WebSocket.
-      4. Habilita un bucle interactivo conectado a Ollama local (:11434) y al Arquitecto SMT (/api/helix/architect-chat).
+      3. Arranca el servidor local HELIX (:3000) con persistencia SQLite WAL y antena aislada HELIX_OLLAMA_URL.
+      4. Habilita un bucle interactivo con /api/helix/architect-chat y corroboración real GCC/Python/SMT.
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\scripts\HELIX-Autonomous.ps1
 .EXAMPLE
@@ -53,8 +53,6 @@ function Invoke-HelixPrompt {
     $payload = @{
         message       = $Prompt
         activeProfile = $Profile
-        ollamaUrl     = $OllamaUrl
-        ollamaModel   = $OllamaModel
     } | ConvertTo-Json -Depth 5
 
     $response = Invoke-RestMethod -Uri "$ServerBase/api/helix/architect-chat" `
@@ -83,7 +81,7 @@ if (-not (Test-Path (Join-Path $ProjectRoot "node_modules"))) {
 }
 
 if (-not $SkipChecks) {
-    Write-Section "2. Verificación Estática TypeScript + Suite Completa (60 Pruebas Deterministas)"
+    Write-Section "2. Verificación Estática TypeScript + Suite Completa (68 Pruebas Deterministas)"
     & npm run lint
     if ($LASTEXITCODE -ne 0) { throw "Fallo de tipos TypeScript (npm run lint)." }
 
@@ -136,6 +134,9 @@ if ($StartServer -or $InteractiveLoop) {
     if (-not $alreadyRunning) {
         Write-Section "4. Iniciando Servidor Local HELIX en puerto $Port"
         $env:PORT = "$Port"
+        if ($ollamaOnline) {
+            $env:HELIX_OLLAMA_URL = $OllamaUrl
+        }
         $serverProcess = Start-Process -FilePath "npx" `
             -ArgumentList "tsx", "server.ts" `
             -WorkingDirectory $ProjectRoot `
@@ -169,7 +170,7 @@ if ($StartServer -or $InteractiveLoop) {
 if ($InteractiveLoop) {
     Write-Section "5. Consola Interactiva HELIX (Escribe 'salir' para terminar)"
     Write-Host "Perfiles disponibles: SEED_MASTER | AUDIO_DSP | GAME_RENDER_3D | EMBEDDED_CONTROL" -ForegroundColor Gray
-    Write-Host "Tip: escribe '/perfil AUDIO_DSP' para cambiar el perfil objetivo o '/export' para generar Go + SMT2." -ForegroundColor Gray
+    Write-Host "Tip: '/perfil AUDIO_DSP' cambia el perfil, '/export' genera Go+SMT2, '/corroborar <texto>' ejecuta GCC+Python+SMT." -ForegroundColor Gray
 
     $activeProfile = "SEED_MASTER"
     while ($true) {
@@ -187,19 +188,26 @@ if ($InteractiveLoop) {
             & npx tsx scripts/verify-ci.ts --export-go $goOut
             continue
         }
+        if ($userLine.StartsWith("/corroborar ")) {
+            $desc = $userLine.Substring(12).Trim()
+            $cPayload = @{ message = $desc; activeProfile = $activeProfile } | ConvertTo-Json
+            $cRes = Invoke-RestMethod -Uri "$serverBase/api/helix/corroborate" -Method Post -ContentType "application/json; charset=utf-8" -Body ([System.Text.Encoding]::UTF8.GetBytes($cPayload))
+            Write-Host "SMT=$($cRes.smtProofStatus) | GCC=$($cRes.c99ParityOk) | Python=$($cRes.pythonParityOk) | Digest=$($cRes.certificationDigestHex)" -ForegroundColor Green
+            continue
+        }
 
         try {
             $res = Invoke-HelixPrompt -Prompt $userLine -Profile $activeProfile -ServerBase $serverBase
-            Write-Host "`n--- Respuesta ($($res.sourceEngine)) | SMT: $($res.smtStatus) ---" -ForegroundColor Cyan
+            Write-Host "`n--- Respuesta ($($res.sourceEngine)) | SMT: $($res.smtStatus) | Tipo: $($res.intent) ---" -ForegroundColor Cyan
             Write-Host $res.replyText
             if ($res.recommendedProfile) {
                 Write-Host "Perfil recomendado : $($res.recommendedProfile)" -ForegroundColor Green
             }
-            if ($res.formula) {
-                Write-Host "Fórmula Ω_TOTAL    : $($res.formula)" -ForegroundColor Yellow
+            if ($res.pedagogicalFormula) {
+                Write-Host "Fórmula Ω_TOTAL    : $($res.pedagogicalFormula)" -ForegroundColor Yellow
             }
-            if ($res.primes) {
-                Write-Host "Primos P₃₃ activos : [$($res.primes -join ', ')]" -ForegroundColor Magenta
+            if ($res.extractedPrimes) {
+                Write-Host "Primos P₃₃ activos : [$($res.extractedPrimes -join ', ')]" -ForegroundColor Magenta
             }
         } catch {
             Write-Host "Error consultando $serverBase : $($_.Exception.Message)" -ForegroundColor Red

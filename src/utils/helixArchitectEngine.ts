@@ -17,6 +17,10 @@ import {
   forwardStepP33Learner,
   getSharedHelixDeepModel,
 } from './helixP33MultimodalSim';
+import { parseCharacterStudioSpec } from './helixCharacterStudio';
+import { buildProceduralCube6FCinemaSpecs } from './helixModelIngestor';
+import { buildPhotorealCinemaLanguageSpec } from './helixPhotorealCinema';
+import { buildHyperAnatomyLanguageSpec } from './helixHyperHumanAnatomy';
 
 export interface ArchitectChatMessage {
   role: 'user' | 'assistant';
@@ -33,6 +37,7 @@ export interface MultimodalAttachmentMeta {
 }
 
 export type HelixProjectKind =
+  | 'cinema_6d'
   | 'audio_synth'
   | 'orbital_3d'
   | 'physics_game'
@@ -162,7 +167,7 @@ export function classifyProjectKindAndIntent(prompt: string): {
 } {
   const low = prompt.toLowerCase().trim();
   const hasCreateVerb =
-    /\b(crea|crear|diseña|diseñar|construye|construir|genera|generar|haz|hacer|simula|simular|muestra|mostrar|programa|programar|sintetiza|sintetizar|arma|armar|dame)\b/.test(
+    /\b(crea|crear|diseña|diseñar|construye|construir|genera|generar|haz|hacer|simula|simular|muestra|mostrar|programa|programar|sintetiza|sintetizar|arma|armar|dame|imprime|imprimir|materializa|materializar|modela|modelar)\b/.test(
       low,
     );
   const looksLikeQuestion =
@@ -181,13 +186,19 @@ export function classifyProjectKindAndIntent(prompt: string): {
   ) {
     kind = 'physics_game';
   } else if (
+    /\b(cine|orygen|origen|película|pelicula|impresora|imprim|materializ|6d|personaje|escena|pbr|hologr|glb|gltf|obj|stl|ply|renderiz|video|estudio|tv|televisión|television|noticiero|noticias|canal|presentador|presentadora|avatar|robot|androide|humanoide|escenario|locutor)\b/.test(
+      low,
+    )
+  ) {
+    kind = 'cinema_6d';
+  } else if (
     /\b(audio|dsp|sintetiz|sintetizador|música|musica|piano|acorde|armónic|armonic|432|wav|formant|sonido|nota)\b/.test(
       low,
     )
   ) {
     kind = 'audio_synth';
   } else if (
-    /\b(órbit|orbit|planeta|gravedad|kepler|3d|satélite|satelite|trayectoria|espacial|malla|lidar|cauchy|hologr)\b/.test(
+    /\b(órbit|orbit|planeta|gravedad|kepler|3d|satélite|satelite|trayectoria|espacial|malla|lidar|cauchy)\b/.test(
       low,
     )
   ) {
@@ -224,6 +235,11 @@ function buildInteractiveProjectSpec(
     : Number((frequenciesHz[0] ?? 432).toFixed(2));
 
   const titleFromKind: Record<HelixProjectKind, { title: string; domain: string; hint: string }> = {
+    cinema_6d: {
+      title: 'Estudio Cinematográfico 6D · Cauchy PBR & Cube6F (±)',
+      domain: 'Renderizado Volumétrico WebGL2 + Audio Espacial 48 kHz',
+      hint: 'Arrastra para orbitar 6DoF, cambia lentes (24/50/85 mm), adjunta .GLB/.OBJ/.STL/imagen/video para materializar en 3D o exporta .STL / .GLB / WebM con audio.',
+    },
     audio_synth: {
       title: `Sintetizador Polifónico P₃₃ (${baseFreqHz} Hz)`,
       domain: 'Acústica y Síntesis DSP',
@@ -382,9 +398,44 @@ function buildProjectSpecificAddons(
   spec: InteractiveProjectSpec,
   primes: readonly number[],
   baseTargets: CompiledCertificationTargets,
+  cinemaSeed?: {
+    mode: string;
+    archetype: string;
+    includeTvSet: boolean;
+    primaryColorHex: string;
+    accentColorHex: string;
+    cauchyIndices: [number, number, number];
+    exposureEv: number;
+    anamorphicDispersion: number;
+    keyKelvin: number;
+    rimKelvin: number;
+    sculptRes: [number, number];
+    hairStrands: number;
+    corneaIor: number;
+  },
 ): CompiledCertificationTargets {
   const { baseFreqHz, dampingQ16, stiffnessQ16, particleCount } = spec.parameters;
   const headerBanner = `Proyecto: ${spec.projectTitle} | Dominio: ${spec.domainLabel} | Primos P33: [${primes.join(', ')}]`;
+
+  const c99CinemaDefs = cinemaSeed
+    ? [
+        `#define HELIX_CINEMA_MODE "${cinemaSeed.mode}"`,
+        `#define HELIX_RIG24_ARCHETYPE "${cinemaSeed.archetype}"`,
+        `#define HELIX_RIG24_JOINTS 24`,
+        `#define HELIX_ANATOMY_SDF_U ${cinemaSeed.sculptRes[0]}`,
+        `#define HELIX_ANATOMY_SDF_V ${cinemaSeed.sculptRes[1]}`,
+        `#define HELIX_HAIR_STRANDS ${cinemaSeed.hairStrands}`,
+        `#define HELIX_CORNEA_IOR ${cinemaSeed.corneaIor.toFixed(2)}`,
+        `#define HELIX_TV_SET_ENABLED ${cinemaSeed.includeTvSet ? 1 : 0}`,
+        `#define HELIX_AUDIO_SR_HZ 48000`,
+        `#define HELIX_EXPOSURE_EV ${cinemaSeed.exposureEv}`,
+        `#define HELIX_KEY_KELVIN ${cinemaSeed.keyKelvin}`,
+        `#define HELIX_RIM_KELVIN ${cinemaSeed.rimKelvin}`,
+        `#define HELIX_ANAMORPHIC_DISP ${cinemaSeed.anamorphicDispersion}`,
+        `#define HELIX_PRIMARY_HEX "${cinemaSeed.primaryColorHex}"`,
+        `#define HELIX_ACCENT_HEX "${cinemaSeed.accentColorHex}"`,
+      ].join('\n')
+    : '';
 
   const c99Header = [
     `/* ${headerBanner} */`,
@@ -393,9 +444,25 @@ function buildProjectSpecificAddons(
     `#define HELIX_PROJECT_F0_HZ ${baseFreqHz.toFixed(2)}`,
     `#define HELIX_PROJECT_DAMP_Q16 ${dampingQ16}`,
     `#define HELIX_PROJECT_STIFF_Q16 ${stiffnessQ16}`,
+    ...(c99CinemaDefs ? [c99CinemaDefs] : []),
     '',
     baseTargets.c99,
   ].join('\n');
+
+  const pyCinemaDefs = cinemaSeed
+    ? [
+        `HELIX_CINEMA_MODE = "${cinemaSeed.mode}"`,
+        `HELIX_RIG24_ARCHETYPE = "${cinemaSeed.archetype}"`,
+        `HELIX_RIG24_JOINTS = 24`,
+        `HELIX_ANATOMY_SDF_RES = (${cinemaSeed.sculptRes[0]}, ${cinemaSeed.sculptRes[1]})`,
+        `HELIX_HAIR_STRANDS = ${cinemaSeed.hairStrands}`,
+        `HELIX_TV_SET_ENABLED = ${cinemaSeed.includeTvSet ? 'True' : 'False'}`,
+        `HELIX_AUDIO_SR_HZ = 48000`,
+        `HELIX_EXPOSURE_EV = ${cinemaSeed.exposureEv}`,
+        `HELIX_ANAMORPHIC_DISP = ${cinemaSeed.anamorphicDispersion}`,
+        `HELIX_CAUCHY_INDICES = (${cinemaSeed.cauchyIndices.join(', ')})`,
+      ].join('\n')
+    : '';
 
   const pyHeader = [
     `# ${headerBanner}`,
@@ -403,9 +470,24 @@ function buildProjectSpecificAddons(
     `HELIX_PROJECT_F0_HZ = ${baseFreqHz.toFixed(2)}`,
     `HELIX_PROJECT_DAMP_Q16 = ${dampingQ16}`,
     `HELIX_PROJECT_STIFF_Q16 = ${stiffnessQ16}`,
+    ...(pyCinemaDefs ? [pyCinemaDefs] : []),
     '',
     baseTargets.python,
   ].join('\n');
+
+  const rustCinemaDefs = cinemaSeed
+    ? [
+        `pub const HELIX_CINEMA_MODE: &str = "${cinemaSeed.mode}";`,
+        `pub const HELIX_RIG24_ARCHETYPE: &str = "${cinemaSeed.archetype}";`,
+        `pub const HELIX_RIG24_JOINTS: u32 = 24;`,
+        `pub const HELIX_ANATOMY_SDF_U: u32 = ${cinemaSeed.sculptRes[0]};`,
+        `pub const HELIX_HAIR_STRANDS: u32 = ${cinemaSeed.hairStrands};`,
+        `pub const HELIX_TV_SET_ENABLED: bool = ${cinemaSeed.includeTvSet};`,
+        `pub const HELIX_AUDIO_SR_HZ: u32 = 48000;`,
+        `pub const HELIX_KEY_KELVIN: u32 = ${cinemaSeed.keyKelvin};`,
+        `pub const HELIX_RIM_KELVIN: u32 = ${cinemaSeed.rimKelvin};`,
+      ].join('\n')
+    : '';
 
   const rustHeader = [
     `// ${headerBanner}`,
@@ -413,6 +495,7 @@ function buildProjectSpecificAddons(
     `pub const HELIX_PROJECT_F0_MILLIHZ: i32 = ${Math.round(baseFreqHz * 1000)};`,
     `pub const HELIX_PROJECT_DAMP_Q16: i32 = ${dampingQ16};`,
     `pub const HELIX_PROJECT_STIFF_Q16: i32 = ${stiffnessQ16};`,
+    ...(rustCinemaDefs ? [rustCinemaDefs] : []),
     '',
     baseTargets.rust,
   ].join('\n');
@@ -420,18 +503,35 @@ function buildProjectSpecificAddons(
   const goHeader = [
     `// ${headerBanner}`,
     `// Constantes de proyecto: kind=${spec.kind}, f0=${baseFreqHz.toFixed(2)}Hz, dampQ16=${dampingQ16}`,
+    ...(cinemaSeed
+      ? [
+          `// Lenguaje Escena TV/6D: mode=${cinemaSeed.mode}, rig24=${cinemaSeed.archetype}, sdf=${cinemaSeed.sculptRes[0]}x${cinemaSeed.sculptRes[1]}, strands=${cinemaSeed.hairStrands}, ev=${cinemaSeed.exposureEv}, audioHz=48000`,
+        ]
+      : []),
     '',
     baseTargets.go,
   ].join('\n');
 
+  const irCinemaHeader = cinemaSeed
+    ? [
+        `; SCENE_DIRECTIVE mode=${cinemaSeed.mode} rig24=${cinemaSeed.archetype} tv_set=${cinemaSeed.includeTvSet}`,
+        `; ANATOMY_SDF_SSS mesh=${cinemaSeed.sculptRes[0]}x${cinemaSeed.sculptRes[1]} strands=${cinemaSeed.hairStrands} cornea_ior=${cinemaSeed.corneaIor}`,
+        `; OPTICS_CAUCHY n_rgb=[${cinemaSeed.cauchyIndices.join(',')}] ev=${cinemaSeed.exposureEv} kelvin=[${cinemaSeed.keyKelvin},${cinemaSeed.rimKelvin}] disp=${cinemaSeed.anamorphicDispersion} audio_hz=48000`,
+      ].join('\n') + '\n'
+    : '';
+
+  const glslCinemaHeader = cinemaSeed
+    ? `// Cinema6D Shader DNA: mode=${cinemaSeed.mode} sdf=${cinemaSeed.sculptRes[0]}x${cinemaSeed.sculptRes[1]} cornea_ior=${cinemaSeed.corneaIor} ev=${cinemaSeed.exposureEv} disp=${cinemaSeed.anamorphicDispersion} cauchy_n=(${cinemaSeed.cauchyIndices.join(', ')})\n`
+    : '';
+
   return {
-    helixIr: `; ${headerBanner}\n${baseTargets.helixIr}`,
+    helixIr: `; ${headerBanner}\n${irCinemaHeader}${baseTargets.helixIr}`,
     c99: c99Header,
     rust: rustHeader,
     go: goHeader,
     python: pyHeader,
     wasm: `;; ${headerBanner}\n${baseTargets.wasm}`,
-    webgl2: `// ${headerBanner}\n${baseTargets.webgl2}`,
+    webgl2: `// ${headerBanner}\n${glslCinemaHeader}${baseTargets.webgl2}`,
     smtlib2: `; ${headerBanner}\n${baseTargets.smtlib2}`,
   };
 }
@@ -604,7 +704,45 @@ export function generateDeterministicSocraticEngineeringReply(params: {
     webgl2: compiler.transpile(combinedPrimes, { target: 'webgl2' }),
     smtlib2: exportScriptToSmtLib2(artifact.helixScript, 'HELIX_CERTIFICATION_PROOF'),
   };
-  const compiledTargets = buildProjectSpecificAddons(projectSpec, combinedPrimes, baseTargets);
+  const charSpec =
+    kind === 'cinema_6d'
+      ? parseCharacterStudioSpec(message, combinedPrimes, artifact.colorsHex)
+      : null;
+  const cineBlueprint =
+    kind === 'cinema_6d'
+      ? buildProceduralCube6FCinemaSpecs(combinedPrimes, artifact.frequenciesHz)
+      : null;
+  const cineOptics =
+    kind === 'cinema_6d'
+      ? buildPhotorealCinemaLanguageSpec(combinedPrimes, artifact.frequenciesHz[0] ?? 432)
+      : null;
+  const hyperAnatomy =
+    kind === 'cinema_6d'
+      ? buildHyperAnatomyLanguageSpec(combinedPrimes, charSpec?.accentColorHex || '#06b6d4')
+      : null;
+
+  const compiledTargets = buildProjectSpecificAddons(
+    projectSpec,
+    combinedPrimes,
+    baseTargets,
+    charSpec && cineBlueprint && cineOptics && hyperAnatomy
+      ? {
+          mode: charSpec.mode,
+          archetype: charSpec.archetype,
+          includeTvSet: charSpec.includeTvSet,
+          primaryColorHex: charSpec.primaryColorHex,
+          accentColorHex: charSpec.accentColorHex,
+          cauchyIndices: cineBlueprint.cauchyIndices,
+          exposureEv: cineOptics.exposureEv,
+          anamorphicDispersion: cineOptics.anamorphicDispersion,
+          keyKelvin: cineOptics.keyKelvin,
+          rimKelvin: cineOptics.rimKelvin,
+          sculptRes: hyperAnatomy.sculptResolution,
+          hairStrands: hyperAnatomy.hairStrandsCount,
+          corneaIor: hyperAnatomy.corneaIor,
+        }
+      : undefined,
+  );
 
   const certificationDigestHex = computeFnv1a64Hex(
     `${projectSpec.kind}|${artifact.helixScript}|${compiledTargets.c99}|${compiledTargets.smtlib2}|${combinedPrimes.join(',')}`,
@@ -644,7 +782,15 @@ export function generateDeterministicSocraticEngineeringReply(params: {
   let pedagogicalFormula = 'ℒ_Ω = T_Clifford - V_Connes sobre subanillo primo P₃₃ = {2..137}';
   let followUpQuestions: string[] = [];
 
-  if (kind === 'chemistry_wave') {
+  if (kind === 'cinema_6d') {
+    pedagogicalFormula = 'ADN HELIX → AST P₃₃ ∧ Rig24 ∧ Cauchy (700/546.1/435.8 nm) ∧ 8 Targets SMT';
+    domainLesson =
+      `Compilé el programa semilla "${projectSpec.projectTitle}" en el lenguaje HELIX (HELIX IR, C99, Rust, Go, Python, WASM, WebGL2 y SMT-LIB2) con directivas de escena 6D, óptica de Cauchy${charSpec && charSpec.mode !== 'cube_core' ? `, actor ${charSpec.archetype} Rig24 (${charSpec.primaryColorHex})${charSpec.includeTvSet ? ' + Set TV' : ''}` : ''} y síntesis estéreo de 48 kHz. El visor en pantalla ejecuta esta semilla en tiempo real para que puedas validarla y exportar sus códigos o activos.`;
+    followUpQuestions = [
+      'Crea un personaje presentador de TV con traje azul y set de noticias',
+      'Exporta el paquete certificado con los 8 lenguajes y prueba SMT-LIB2',
+    ];
+  } else if (kind === 'chemistry_wave') {
     pedagogicalFormula = 'Ĥ Ψ = E Ψ  ⇒  e^(-(T+V)Δt) ≈ e^(-TΔt/2) e^(-VΔt) e^(-TΔt/2)';
     domainLesson =
       `Creé el proyecto "${projectSpec.projectTitle}" directamente en pantalla. Modela propagación de ondas acopladas e interferencia mediante splitting de Trotter–Suzuki sobre P₃₃=[${combinedPrimes.join(', ')}]. ${projectSpec.interactionHint}`;

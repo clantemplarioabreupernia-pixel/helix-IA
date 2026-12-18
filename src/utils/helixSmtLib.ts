@@ -10,6 +10,7 @@ export function exportScriptToSmtLib2(script: string, label = 'HELIX_SCRIPT'): s
   ];
 
   let idx = 0;
+  const constBindings = new Map<string, number>();
   for (const raw of lines) {
     const clean = raw.split('#')[0].trim();
     if (!clean) continue;
@@ -18,7 +19,29 @@ export function exportScriptToSmtLib2(script: string, label = 'HELIX_SCRIPT'): s
     const args = parts.slice(1);
     idx++;
 
-    if (head === 'CUBE_HEX' || head === 'ᛟᚷ') {
+    if (head === 'SET' && args.length >= 2) {
+      const val = Number(args[1]);
+      if (Number.isFinite(val)) {
+        constBindings.set(args[0], val);
+      } else {
+        constBindings.delete(args[0]);
+      }
+    } else if (head === 'DIV' && args.length >= 2) {
+      const denTok = args[1];
+      const denNum = Number.isFinite(Number(denTok)) ? Number(denTok) : constBindings.get(denTok);
+      if (denNum !== undefined && Number.isFinite(denNum)) {
+        assertions.push(`(declare-const div_den_${idx} Real)`);
+        assertions.push(`(assert (= div_den_${idx} ${denNum}))`);
+        assertions.push(`(assert (not (= div_den_${idx} 0)))`);
+      }
+    } else if (head === 'LOOP' && args.length >= 1) {
+      const count = Number(args[0]);
+      if (Number.isFinite(count)) {
+        assertions.push(`(declare-const loop_n_${idx} Int)`);
+        assertions.push(`(assert (= loop_n_${idx} ${Math.trunc(count)}))`);
+        assertions.push(`(assert (and (>= loop_n_${idx} 0) (<= loop_n_${idx} 128)))`);
+      }
+    } else if (head === 'CUBE_HEX' || head === 'ᛟᚷ') {
       for (let f = 1; f <= 6; f++) {
         if (args[f] !== undefined && Number.isFinite(Number(args[f]))) {
           const v = Number(args[f]);

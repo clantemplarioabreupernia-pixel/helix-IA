@@ -166,6 +166,7 @@ function createInitialWelcomeTurn(
       'Soy HELIX, el lenguaje determinista semilla para construir motores y aplicaciones propias.\n\nDescribe el sistema, escena 6D, set de TV, sintetizador o controlador Q16.16 que quieres crear: compilo su código fuente en 8 lenguajes con prueba formal SMT-LIB2 y ejecuto en pantalla su vista de verificación.',
     formula: initialBuild.pedagogicalFormula,
     followUpQuestions: [
+      'Implementa nanobit Fase : Z4 = 0b10 con nanocell Capsula(entrada != 0b00) y nanopixel Matriz[1024] a 432Hz',
       'Crea un personaje presentador de TV con traje azul y set de noticias',
       'Crea un sintetizador Audio DSP a 432 Hz con teclas interactivas',
       'Crea un controlador PID determinista en Q16.16 con gráfica de escalón',

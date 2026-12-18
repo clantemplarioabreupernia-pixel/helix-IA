@@ -43,6 +43,7 @@ function main(): void {
   checkJsonNoBom('package.json');
   checkJsonNoBom('metadata.json');
   checkJsonNoBom('src/data/helix_dna_catalog.json');
+  checkJsonNoBom('public/helix_dna_catalog.json');
   console.log('[OK] JSON artifacts parsed cleanly without UTF-8 BOM.');
 
   // 2. Run full verification suite (55 tests)

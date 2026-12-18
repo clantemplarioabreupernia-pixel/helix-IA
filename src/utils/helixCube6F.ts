@@ -637,4 +637,211 @@ export function unifyToCanonicalCube6F(params: {
   };
 }
 
+// ============================================================================
+// ERASURE CODING REED–SOLOMON (8, 6) SOBRE GF(2^8) PARA Cube6F (±) (I8)
+// Tolerancia exacta a la pérdida de hasta 2 caras cualesquiera en +Ψ y -Ψ*.
+// Polinomio primitivo estándar: x^8 + x^4 + x^3 + x^2 + 1 (0x11d).
+// ============================================================================
+
+const GF_EXP = new Uint8Array(512);
+const GF_LOG = new Uint8Array(256);
+
+(function initGf256Tables() {
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    GF_EXP[i] = x;
+    GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i++) {
+    GF_EXP[i] = GF_EXP[i - 255];
+  }
+})();
+
+function gfMul(a: number, b: number): number {
+  if (a === 0 || b === 0) return 0;
+  return GF_EXP[GF_LOG[a] + GF_LOG[b]];
+}
+
+function gfInv(a: number): number {
+  if (a === 0) throw new Error('GF(2^8): inversa de cero no existe.');
+  return GF_EXP[255 - GF_LOG[a]];
+}
+
+function bigint33To5Bytes(v: bigint): Uint8Array {
+  const masked = v & MASK_33;
+  const out = new Uint8Array(5);
+  for (let i = 0; i < 5; i++) {
+    out[i] = Number((masked >> BigInt(i * 8)) & 0xffn);
+  }
+  return out;
+}
+
+function bytes5ToBigint33(bytes: Uint8Array): bigint {
+  let out = 0n;
+  for (let i = 0; i < 5; i++) {
+    out |= BigInt(bytes[i]) << BigInt(i * 8);
+  }
+  return out & MASK_33;
+}
+
+function encodePlane6x33Rs8x6(
+  faces: readonly [bigint, bigint, bigint, bigint, bigint, bigint],
+): Uint8Array[] {
+  const data = faces.map(bigint33To5Bytes);
+  const p = new Uint8Array(5);
+  const q = new Uint8Array(5);
+
+  for (let byteIdx = 0; byteIdx < 5; byteIdx++) {
+    let px = 0;
+    let qx = 0;
+    for (let f = 0; f < 6; f++) {
+      const val = data[f][byteIdx];
+      px ^= val;
+      qx ^= gfMul(GF_EXP[f], val); // generador α^f con α = 2
+    }
+    p[byteIdx] = px;
+    q[byteIdx] = qx;
+  }
+
+  return [...data, p, q]; // 8 bloques de 5 bytes (6 datos + 2 paridades)
+}
+
+function reconstructPlane6x33Rs8x6(
+  shards: readonly (Uint8Array | null)[],
+): {
+  faces: [bigint, bigint, bigint, bigint, bigint, bigint];
+  erasedIndices: number[];
+} {
+  if (shards.length !== 8) {
+    throw new Error('RS(8,6): se requieren exactamente 8 posiciones (6 datos + P + Q).');
+  }
+  const erasedData: number[] = [];
+  for (let f = 0; f < 6; f++) {
+    if (shards[f] === null) erasedData.push(f);
+  }
+  const pMissing = shards[6] === null;
+  const qMissing = shards[7] === null;
+  const totalMissing = erasedData.length + (pMissing ? 1 : 0) + (qMissing ? 1 : 0);
+
+  if (totalMissing > 2) {
+    throw new Error(`RS(8,6): pérdida de ${totalMissing} caras excede tolerancia máxima de 2.`);
+  }
+
+  const out: Uint8Array[] = shards.slice(0, 6).map((s) => (s ? s.slice() : new Uint8Array(5)));
+
+  if (erasedData.length === 1) {
+    const x = erasedData[0];
+    if (!pMissing) {
+      const p = shards[6]!;
+      for (let b = 0; b < 5; b++) {
+        let acc = p[b];
+        for (let f = 0; f < 6; f++) {
+          if (f !== x) acc ^= out[f][b];
+        }
+        out[x][b] = acc;
+      }
+    } else {
+      const q = shards[7]!;
+      const invAlphaX = gfInv(GF_EXP[x]);
+      for (let b = 0; b < 5; b++) {
+        let acc = q[b];
+        for (let f = 0; f < 6; f++) {
+          if (f !== x) acc ^= gfMul(GF_EXP[f], out[f][b]);
+        }
+        out[x][b] = gfMul(acc, invAlphaX);
+      }
+    }
+  } else if (erasedData.length === 2) {
+    // Sistema lineal 2×2 sobre GF(2^8):
+    //   D_x ⊕ D_y = P_res
+    //   α^x D_x ⊕ α^y D_y = Q_res
+    //   => D_y = (Q_res ⊕ α^x P_res) / (α^y ⊕ α^x)
+    //   => D_x = P_res ⊕ D_y
+    const [x, y] = erasedData;
+    const p = shards[6]!;
+    const q = shards[7]!;
+    const ax = GF_EXP[x];
+    const ay = GF_EXP[y];
+    const invDenom = gfInv(ay ^ ax);
+
+    for (let b = 0; b < 5; b++) {
+      let pRes = p[b];
+      let qRes = q[b];
+      for (let f = 0; f < 6; f++) {
+        if (f !== x && f !== y) {
+          pRes ^= out[f][b];
+          qRes ^= gfMul(GF_EXP[f], out[f][b]);
+        }
+      }
+      const dy = gfMul(qRes ^ gfMul(ax, pRes), invDenom);
+      const dx = pRes ^ dy;
+      out[x][b] = dx;
+      out[y][b] = dy;
+    }
+  }
+
+  return {
+    faces: [
+      bytes5ToBigint33(out[0]),
+      bytes5ToBigint33(out[1]),
+      bytes5ToBigint33(out[2]),
+      bytes5ToBigint33(out[3]),
+      bytes5ToBigint33(out[4]),
+      bytes5ToBigint33(out[5]),
+    ],
+    erasedIndices: [
+      ...erasedData,
+      ...(pMissing ? [6] : []),
+      ...(qMissing ? [7] : []),
+    ],
+  };
+}
+
+export interface Cube6FErasureCodeword {
+  readonly id: string;
+  readonly positiveShards8: Uint8Array[]; // 6 caras + P + Q (5 B cada una = 40 B)
+  readonly negativeShards8: Uint8Array[]; // 6 caras + P + Q (5 B cada una = 40 B)
+  readonly dataBytesPerPlane: 30;
+  readonly parityBytesPerPlane: 10;
+  readonly totalBytesBothPlanes: 80;
+  readonly overheadPct: 33.33; // 2 caras paridad / 6 caras datos
+  readonly maxToleratedLostFaces: 2;
+}
+
+export function encodeCube6FErasure8x6(
+  mirrorCube: ConjugateMirrorCubeState,
+): Cube6FErasureCodeword {
+  return {
+    id: mirrorCube.cube.id,
+    positiveShards8: encodePlane6x33Rs8x6(mirrorCube.cube.faces33),
+    negativeShards8: encodePlane6x33Rs8x6(mirrorCube.negativeFaces33),
+    dataBytesPerPlane: 30,
+    parityBytesPerPlane: 10,
+    totalBytesBothPlanes: 80,
+    overheadPct: 33.33,
+    maxToleratedLostFaces: 2,
+  };
+}
+
+export function reconstructCube6FFromErasures(
+  id: string,
+  posShardsWithNulls: readonly (Uint8Array | null)[],
+  negShardsWithNulls: readonly (Uint8Array | null)[],
+): {
+  cube: ConjugateMirrorCubeState;
+  posErasedIndices: number[];
+  negErasedIndices: number[];
+} {
+  const pos = reconstructPlane6x33Rs8x6(posShardsWithNulls);
+  const neg = reconstructPlane6x33Rs8x6(negShardsWithNulls);
+  return {
+    cube: createConjugateMirrorCube(id, pos.faces, neg.faces),
+    posErasedIndices: pos.erasedIndices,
+    negErasedIndices: neg.erasedIndices,
+  };
+}
+
+
 

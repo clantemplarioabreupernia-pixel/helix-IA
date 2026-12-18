@@ -4,7 +4,7 @@
 .DESCRIPTION
     Permite continuar desarrollando, verificando, compilando y ejecutando el sistema HELIX
     directamente desde Windows PowerShell sin depender de créditos en la nube:
-      1. Verifica TypeScript y las 68 pruebas deterministas (Q16.16, Ω_TOTAL, Cube6F±, Transformer Int32, Cinema 6D & Anatomía SDF).
+      1. Verifica TypeScript y las 70 pruebas deterministas (Q16.16, Ω_TOTAL, Cube6F±, Transformer Int32, Cinema 6D, Anatomía SDF y Nano 3 Capas).
       2. Exporta el runtime nativo Go 1.22+ (Zero-GC) y obligaciones formales SMT-LIBv2 (.smt2).
       3. Arranca el servidor local HELIX (:3000) con persistencia SQLite WAL y antena aislada HELIX_OLLAMA_URL.
       4. Habilita un bucle interactivo con /api/helix/architect-chat y corroboración real GCC/Python/SMT.
@@ -81,7 +81,7 @@ if (-not (Test-Path (Join-Path $ProjectRoot "node_modules"))) {
 }
 
 if (-not $SkipChecks) {
-    Write-Section "2. Verificación Estática TypeScript + Suite Completa (68 Pruebas Deterministas)"
+    Write-Section "2. Verificación Estática TypeScript + Suite Completa (70 Pruebas Deterministas)"
     & npm run lint
     if ($LASTEXITCODE -ne 0) { throw "Fallo de tipos TypeScript (npm run lint)." }
 

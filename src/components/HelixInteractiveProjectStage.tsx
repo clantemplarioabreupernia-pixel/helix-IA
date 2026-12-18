@@ -7,6 +7,20 @@ import { MutableRefObject, useEffect, useRef, useState } from 'react';
 import { InteractiveProjectSpec } from '../utils/helixArchitectEngine';
 import { HelixStudioArtifact } from '../utils/helixMediaStudio';
 import { LocalMediaPayload } from '../utils/helixModelIngestor';
+import {
+  evaluateNanocellCapsule,
+  executeNanoThreeLayerPipeline,
+  NanobitMemoryBank,
+  NanocellFilterResult,
+  NanocellFilterRule,
+  NanoPhysicalMode,
+  NanopixelMatrixState,
+  ParsedHelixNanoProgram,
+  readNanobitCell,
+  stepNanopixelMatrix,
+  writeNanobitCell,
+} from '../utils/helixNanoEngine';
+import { Z4Symbol } from '../utils/helixSignal';
 import { playFrequencySequence } from '../utils/audio';
 import { HelixCinema6DViewport } from './HelixCinema6DViewport';
 
@@ -58,6 +72,9 @@ export function HelixInteractiveProjectStage({
   const [simTimeSec, setSimTimeSec] = useState(0);
   const [hudMetric, setHudMetric] = useState<string>('');
   const [activeNoteIdx, setActiveNoteIdx] = useState<number | null>(null);
+  const [nanoFilterActive, setNanoFilterActive] = useState(true);
+  const [nanoMode, setNanoMode] = useState<NanoPhysicalMode>('optical_display');
+  const [injectZ4, setInjectZ4] = useState<Z4Symbol>(2);
 
   const use3dCinemaStage =
     projectSpec.kind === 'cinema_6d' ||
@@ -106,6 +123,22 @@ export function HelixInteractiveProjectStage({
     y: 210,
     active: false,
   });
+  const nanoRef = useRef<{
+    program: ParsedHelixNanoProgram;
+    bank: NanobitMemoryBank;
+    rule: NanocellFilterRule;
+    cellResult: NanocellFilterResult;
+    matrix: NanopixelMatrixState;
+    offscreen: HTMLCanvasElement | null;
+    imageData: ImageData | null;
+    inspectIdx: number;
+  } | null>(null);
+  const nanoFilterActiveRef = useRef(nanoFilterActive);
+  nanoFilterActiveRef.current = nanoFilterActive;
+  const nanoModeRef = useRef(nanoMode);
+  nanoModeRef.current = nanoMode;
+  const injectZ4Ref = useRef(injectZ4);
+  injectZ4Ref.current = injectZ4;
 
   // Reset physics/simulation state when project changes
   useEffect(() => {
@@ -157,6 +190,47 @@ export function HelixInteractiveProjectStage({
       { x: 290, y: 210, freqHz: projectSpec.parameters.baseFreqHz, phase: 0 },
       { x: 510, y: 210, freqHz: artifact.frequenciesHz[1] ?? projectSpec.parameters.baseFreqHz * 1.25, phase: Math.PI / 3 },
     ];
+
+    if (projectSpec.kind === 'nanomatrix') {
+      const snap = executeNanoThreeLayerPipeline(artifact.prompt, artifact.primes);
+      const rule: NanocellFilterRule = {
+        capsuleName: snap.program.nanocellName,
+        mode: snap.program.mode,
+        rejectNullZ4: snap.program.rejectNullZ4,
+        allowedZ4Mask: snap.program.allowedZ4Mask,
+        minWavelengthNm: 410,
+        maxWavelengthNm: 700,
+        absorbParasiticAmberBand: true,
+        carrierFreqHz: snap.program.carrierFreqHz,
+        targetCenter: [0, 0, 0],
+        targetRadius: snap.program.mode === 'biomedical_capsule' ? 0.62 : 2.0,
+      };
+      let offscreen: HTMLCanvasElement | null = null;
+      let imageData: ImageData | null = null;
+      if (typeof document !== 'undefined') {
+        offscreen = document.createElement('canvas');
+        offscreen.width = snap.matrix.cols;
+        offscreen.height = snap.matrix.rows;
+        const octx = offscreen.getContext('2d');
+        if (octx) {
+          imageData = octx.createImageData(snap.matrix.cols, snap.matrix.rows);
+        }
+      }
+      nanoRef.current = {
+        program: snap.program,
+        bank: snap.bank,
+        rule,
+        cellResult: snap.cellResult,
+        matrix: snap.matrix,
+        offscreen,
+        imageData,
+        inspectIdx: Math.floor(snap.bank.capacity / 2 + snap.matrix.cols / 2),
+      };
+      setNanoMode(snap.program.mode);
+      setNanoFilterActive(true);
+    } else {
+      nanoRef.current = null;
+    }
   }, [projectSpec, artifact]);
 
   // Main animation loop tailored to projectSpec.kind (2D interactive domains)
@@ -423,6 +497,200 @@ export function HelixInteractiveProjectStage({
               ctx.fill();
             }
             setHudMetric(`${sources.length} fuentes coherentes · Splitting Trotter–Suzuki`);
+          } else if (projectSpec.kind === 'nanomatrix' && nanoRef.current) {
+            const nano = nanoRef.current;
+            const currentMode = nanoModeRef.current;
+            if (nano.rule.mode !== currentMode) {
+              nano.rule = {
+                ...nano.rule,
+                mode: currentMode,
+                targetRadius: currentMode === 'biomedical_capsule' ? 0.62 : 2.0,
+              };
+              nano.cellResult = evaluateNanocellCapsule(
+                nano.bank,
+                nano.rule,
+                nano.cellResult.passMask,
+              );
+            }
+
+            const filterOn = nanoFilterActiveRef.current;
+            const stepOut = stepNanopixelMatrix(
+              nano.matrix,
+              nano.bank,
+              nano.cellResult,
+              isPlaying ? dt : 0.008,
+              elapsed,
+              { enableNanocellFilter: filterOn },
+            );
+
+            // Área izquierda: Matriz directa Uint32Array de Nanopíxeles (380x380 centrada)
+            const matX = 24;
+            const matY = 34;
+            const matSize = 360;
+            if (nano.offscreen && nano.imageData) {
+              nano.imageData.data.set(nano.matrix.rgbaBytes);
+              const octx = nano.offscreen.getContext('2d');
+              if (octx) {
+                octx.putImageData(nano.imageData, 0, 0);
+                ctx.save();
+                ctx.imageSmoothingEnabled = false;
+                ctx.drawImage(nano.offscreen, matX, matY, matSize, matSize);
+                ctx.restore();
+              }
+            }
+            ctx.strokeStyle = filterOn ? 'rgba(34, 211, 238, 0.5)' : 'rgba(245, 158, 11, 0.6)';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(matX, matY, matSize, matSize);
+
+            if (currentMode === 'biomedical_capsule') {
+              ctx.strokeStyle = 'rgba(16, 185, 129, 0.78)';
+              ctx.setLineDash([6, 4]);
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              ctx.arc(
+                matX + matSize * 0.5,
+                matY + matSize * 0.5,
+                matSize * 0.31,
+                0,
+                Math.PI * 2,
+              );
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+
+            // Panel derecho: Telemetría física de las 3 capas
+            const px = 408;
+            const pw = w - px - 24;
+            const cell = readNanobitCell(nano.bank, nano.inspectIdx);
+            const passed = nano.cellResult.passMask[nano.inspectIdx] === 1;
+
+            ctx.fillStyle = '#090D16';
+            ctx.fillRect(px, matY, pw, matSize);
+            ctx.strokeStyle = 'rgba(51, 65, 85, 0.8)';
+            ctx.strokeRect(px, matY, pw, matSize);
+
+            ctx.fillStyle = '#22d3ee';
+            ctx.font = '12px JetBrains Mono, monospace';
+            ctx.fillText(`1. NANOBIT [${nano.program.nanobitName}] · Word 32-bit`, px + 14, matY + 26);
+
+            ctx.fillStyle = '#e2e8f0';
+            ctx.font = '11px JetBrains Mono, monospace';
+            const wordHex = `0x${(nano.bank.packedWords[nano.inspectIdx] >>> 0).toString(16).padStart(8, '0')}`;
+            ctx.fillText(
+              `Celda #${cell.index} · ${wordHex} · Z4=${cell.z4BinaryLabel} · p=${cell.prime}`,
+              px + 14,
+              matY + 48,
+            );
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillText(
+              `λ=${cell.wavelengthNm}nm · n(λ)=${nano.matrix.cauchyN[nano.inspectIdx]?.toFixed(4)} · f=${cell.frequencyHz.toFixed(1)}Hz`,
+              px + 14,
+              matY + 68,
+            );
+
+            // Bitmask visual Z4 (32 bits de la palabra empaquetada)
+            const wordVal = nano.bank.packedWords[nano.inspectIdx] >>> 0;
+            for (let b = 0; b < 32; b++) {
+              const bitOn = ((wordVal >>> (31 - b)) & 1) === 1;
+              const bx = px + 14 + b * 10.5;
+              const by = matY + 80;
+              ctx.fillStyle =
+                b >= 30
+                  ? bitOn
+                    ? '#22d3ee'
+                    : '#164e63'
+                  : bitOn
+                    ? '#38bdf8'
+                    : '#1e293b';
+              ctx.fillRect(bx, by, 8, 12);
+            }
+
+            ctx.fillStyle = '#10b981';
+            ctx.font = '12px JetBrains Mono, monospace';
+            ctx.fillText(
+              `2. NANOCÉLULA [${nano.program.nanocellName}] (${filterOn ? 'FILTRO ON' : 'BYPASS'})`,
+              px + 14,
+              matY + 124,
+            );
+            ctx.fillStyle = passed ? '#34d399' : '#f87171';
+            ctx.font = '11px JetBrains Mono, monospace';
+            ctx.fillText(
+              `Estado celda #${cell.index}: ${passed ? 'TRANSMITIDA' : 'ABSORBIDA'} · Pureza=${nano.cellResult.spectralPurityPct}%`,
+              px + 14,
+              matY + 146,
+            );
+
+            const total = Math.max(1, nano.cellResult.totalInputs);
+            const passRatio = nano.cellResult.passedCount / total;
+            const nullRatio = nano.cellResult.absorbedNullZ4Count / total;
+            const specRatio =
+              (nano.cellResult.absorbedSpectralCount + nano.cellResult.absorbedOutOfTargetCount) /
+              total;
+            const barW = pw - 28;
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(px + 14, matY + 160, barW, 14);
+            ctx.fillStyle = '#10b981';
+            ctx.fillRect(px + 14, matY + 160, barW * passRatio, 14);
+            ctx.fillStyle = '#ef4444';
+            ctx.fillRect(px + 14 + barW * passRatio, matY + 160, barW * nullRatio, 14);
+            ctx.fillStyle = '#f59e0b';
+            ctx.fillRect(
+              px + 14 + barW * (passRatio + nullRatio),
+              matY + 160,
+              barW * specRatio,
+              14,
+            );
+
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillText(
+              `Puros: ${nano.cellResult.passedCount}  |  0b00: ${nano.cellResult.absorbedNullZ4Count}  |  Filtro λ/Zona: ${nano.cellResult.absorbedSpectralCount + nano.cellResult.absorbedOutOfTargetCount}`,
+              px + 14,
+              matY + 194,
+            );
+
+            ctx.fillStyle = '#f59e0b';
+            ctx.font = '12px JetBrains Mono, monospace';
+            ctx.fillText(
+              `3. NANOPÍXEL [${nano.program.nanopixelName}[${nano.matrix.count}]]`,
+              px + 14,
+              matY + 232,
+            );
+            ctx.fillStyle = '#cbd5e1';
+            ctx.font = '11px JetBrains Mono, monospace';
+            ctx.fillText(
+              `Rejilla ${nano.matrix.cols}×${nano.matrix.rows} · Activos=${stepOut.activeNanopixels} · n̄=${stepOut.meanCauchyN}`,
+              px + 14,
+              matY + 252,
+            );
+
+            // Onda Kelvin-Voigt & Interferencia sub-onda
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            for (let gx = 0; gx < barW; gx += 3) {
+              const sIdx = Math.min(
+                nano.matrix.count - 1,
+                Math.floor((gx / Math.max(1, barW)) * nano.matrix.count),
+              );
+              const sy =
+                matY +
+                306 +
+                nano.matrix.strain[sIdx] * 34 * Math.sin(elapsed * 2 + gx * 0.03);
+              if (gx === 0) ctx.moveTo(px + 14 + gx, sy);
+              else ctx.lineTo(px + 14 + gx, sy);
+            }
+            ctx.stroke();
+
+            ctx.fillStyle = '#64748b';
+            ctx.fillText(
+              `Digest=${nano.cellResult.transmittedDigestHex} · Click en matriz inyecta Z4`,
+              px + 14,
+              matY + 346,
+            );
+
+            setHudMetric(
+              `Z₄→Nanocell(${nano.cellResult.spectralPurityPct}%)→Matriz[${nano.matrix.count}] · ${stepOut.activeNanopixels} px activos`,
+            );
           } else {
             // general_kernel: Unified phase attractor with pointer perturbation
             const cx = w / 2;
@@ -515,6 +783,51 @@ export function HelixInteractiveProjectStage({
       const f = artifact.frequenciesHz[idx] ?? projectSpec.parameters.baseFreqHz;
       setActiveNoteIdx(idx);
       playFrequencySequence([f], 0.25);
+    } else if (projectSpec.kind === 'nanomatrix' && nanoRef.current) {
+      const nano = nanoRef.current;
+      const matX = 24;
+      const matY = 34;
+      const matSize = 360;
+      if (x >= matX && x <= matX + matSize && y >= matY && y <= matY + matSize) {
+        const col = Math.min(
+          nano.matrix.cols - 1,
+          Math.max(0, Math.floor(((x - matX) / matSize) * nano.matrix.cols)),
+        );
+        const row = Math.min(
+          nano.matrix.rows - 1,
+          Math.max(0, Math.floor(((y - matY) / matSize) * nano.matrix.rows)),
+        );
+        const z4 = injectZ4Ref.current;
+        const wlMap: Record<Z4Symbol, number> = { 0: 582, 1: 448, 2: 528, 3: 642 };
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const c = col + dx;
+            const r = row + dy;
+            if (c < 0 || c >= nano.matrix.cols || r < 0 || r >= nano.matrix.rows) continue;
+            const idx = r * nano.matrix.cols + c;
+            if (idx >= nano.bank.capacity) continue;
+            const u = nano.matrix.cols > 1 ? (c / (nano.matrix.cols - 1)) * 2 - 1 : 0;
+            const v = nano.matrix.rows > 1 ? (r / (nano.matrix.rows - 1)) * 2 - 1 : 0;
+            writeNanobitCell(nano.bank, idx, {
+              z4,
+              polarity: z4 === 0 ? 0 : z4 === 3 ? -1 : 1,
+              p33Index: z4 * 4,
+              wavelengthNm: wlMap[z4],
+              payloadTag: (z4 + 1) * 137,
+              phaseRad: z4 * (Math.PI * 0.5),
+              amplitude: z4 === 0 ? 0.1 : 1.0,
+              frequencyHz: nano.program.carrierFreqHz,
+              targetCoord: [u, v, 0],
+            });
+          }
+        }
+        nano.inspectIdx = Math.min(nano.bank.capacity - 1, row * nano.matrix.cols + col);
+        nano.cellResult = evaluateNanocellCapsule(
+          nano.bank,
+          nano.rule,
+          nano.cellResult.passMask,
+        );
+      }
     }
   };
 
@@ -532,6 +845,20 @@ export function HelixInteractiveProjectStage({
             const y = Math.round(((e.clientY - rect.top) / rect.height) * 420);
             pointerRef.current = { x, y, active: true };
             setProbeCoords({ x, y });
+            if (projectSpec.kind === 'nanomatrix' && nanoRef.current) {
+              if (x >= 24 && x <= 384 && y >= 34 && y <= 394) {
+                const nano = nanoRef.current;
+                const col = Math.min(
+                  nano.matrix.cols - 1,
+                  Math.max(0, Math.floor(((x - 24) / 360) * nano.matrix.cols)),
+                );
+                const row = Math.min(
+                  nano.matrix.rows - 1,
+                  Math.max(0, Math.floor(((y - 34) / 360) * nano.matrix.rows)),
+                );
+                nano.inspectIdx = Math.min(nano.bank.capacity - 1, row * nano.matrix.cols + col);
+              }
+            }
           }}
           onMouseLeave={() => {
             pointerRef.current.active = false;
@@ -540,16 +867,69 @@ export function HelixInteractiveProjectStage({
           className="block aspect-video w-full cursor-crosshair"
         />
 
-        <div className="pointer-events-none absolute left-3 top-3 rounded border border-slate-700/80 bg-[#07090E]/85 px-2.5 py-1 font-mono text-[11px] text-slate-200 tabular-nums">
+        <div className="pointer-events-none absolute left-3 top-2 rounded border border-slate-700/80 bg-[#07090E]/85 px-2.5 py-1 font-mono text-[11px] text-slate-200 tabular-nums">
           {hudMetric}
         </div>
 
         {probeCoords && (
-          <div className="pointer-events-none absolute right-3 top-3 rounded border border-slate-700/80 bg-[#07090E]/85 px-2.5 py-1 font-mono text-[11px] text-cyan-300 tabular-nums">
+          <div className="pointer-events-none absolute right-3 top-2 rounded border border-slate-700/80 bg-[#07090E]/85 px-2.5 py-1 font-mono text-[11px] text-cyan-300 tabular-nums">
             x={probeCoords.x} · y={probeCoords.y} · t={simTimeSec.toFixed(2)} s
           </div>
         )}
       </div>
+
+      {/* Controles interactivos de la arquitectura de 3 capas Nanobit -> Nanocell -> Nanopixel */}
+      {projectSpec.kind === 'nanomatrix' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#090D16] p-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 font-mono text-[11px] text-slate-400">Inyectar Z₄:</span>
+            {([
+              { val: 0 as Z4Symbol, label: '0b00 Nulo' },
+              { val: 1 as Z4Symbol, label: '0b01 Azul' },
+              { val: 2 as Z4Symbol, label: '0b10 432Hz' },
+              { val: 3 as Z4Symbol, label: '0b11 Rojo' },
+            ]).map((item) => (
+              <button
+                key={item.val}
+                type="button"
+                onClick={() => setInjectZ4(item.val)}
+                className={`rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                  injectZ4 === item.val
+                    ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                    : 'border-slate-800 bg-[#05070C] text-slate-400 hover:text-white'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setNanoFilterActive((v) => !v)}
+              className={`rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                nanoFilterActive
+                  ? 'border-emerald-400/70 bg-emerald-500/15 text-emerald-300'
+                  : 'border-amber-400/70 bg-amber-500/15 text-amber-300'
+              }`}
+            >
+              {nanoFilterActive ? 'Filtro Nanocélula: ON' : 'Filtro Nanocélula: OFF'}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setNanoMode((m) =>
+                  m === 'optical_display' ? 'biomedical_capsule' : 'optical_display',
+                )
+              }
+              className="rounded-md border border-slate-700 bg-[#05070C] px-2.5 py-1 font-mono text-[11px] text-cyan-300 hover:border-cyan-500"
+            >
+              {nanoMode === 'optical_display' ? 'Modo: Óptico/Sub-onda' : 'Modo: Cápsula Biomédica'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Teclado interactivo cuando el proyecto creado es de síntesis acústica */}
       {projectSpec.kind === 'audio_synth' && (

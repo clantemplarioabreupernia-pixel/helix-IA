@@ -1,11 +1,12 @@
 # HELIX — Verifiable Deterministic Procedural Multi-Target Language
 
-[![CI (TypeScript + Parity + Build)](https://img.shields.io/badge/CI-53%2F53_Tests_Passing-brightgreen.svg)](docs/github-actions-ci.yml)
+[![CI (TypeScript + Parity + Build)](https://img.shields.io/badge/CI-76%2F76_Tests_Passing-brightgreen.svg)](docs/github-actions-ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-**HELIX** is a deterministic, statically verifiable procedural programming language that compiles from a compact 33-token intermediate representation (IR) with 6-layer bijective lexical encoding into **Zero-GC Go 1.22+**, **WebGL2 GPU interfaces (zero HTML/CSS)**, **WebAssembly (`.wat`)**, **Rust**, **C99**, **TypeScript**, **Python**, and **`SMT-LIBv2` (`QF_NRA`)** proof obligations—paired with grammar-constrained neural decoding.
+**HELIX** is a deterministic, statically verifiable procedural programming language that compiles from a compact 33-token intermediate representation (IR, **alfabeto $P_{33}$** using Futhark glyphs `ᚠ`..`ᛥ` mapped to primes `2..137`) with 6-layer bijective lexical encoding into **Zero-GC Go 1.22+**, **WebGL2 GPU interfaces (zero HTML/CSS)**, **WebAssembly (`.wat`)**, **Rust**, **C99**, **TypeScript**, **Python**, and **`SMT-LIBv2` (`QF_NRA`)** proof obligations—paired with grammar-constrained neural decoding.
 
-> **Formal Specification:** See [docs/FORMAL_SEMANTICS.md](docs/FORMAL_SEMANTICS.md) for the abstract syntax, static interval/typestate typing rules, **Bounded Soundness Theorem**, `Q16.16` cross-runtime fixed-point proof, and `Z3` verification boundary.
+> **Formal Specification:** See [docs/FORMAL_SEMANTICS.md](docs/FORMAL_SEMANTICS.md) for the abstract syntax, static interval/typestate typing rules, **Bounded Soundness Theorem**, `Q16.16` cross-runtime fixed-point proof, and `Z3` verification boundary.  
+> **Archaeology & Alias Registry:** See [ARCHAEOLOGY.md](ARCHAEOLOGY.md) for the verified evolution history, historical aliases (`RUNES`/`RuneToken`, `helix.dna/v1.5`, `ORYGEN`, `CicadaP33SpectrumChannel`), protected brand names, and recognized audit findings.
 
 ---
 
@@ -26,7 +27,7 @@ HELIX addresses a single language-design question: *Can one compact procedural I
 
 ## 2. Empirical Validation: 30-Run Ablation & Benchmarks
 
-Every claim is backed by deterministic tests (`npm test` -> **53/53 tests**) and a reproducible **30-run statistical ablation study** (`runScientificAblationStudy(30)` in `src/utils/helixIndustrialAudit.ts` and Module I UI):
+Every claim is backed by deterministic tests (`npm test` -> **76/76 tests**) and a reproducible **30-run statistical ablation study** (`runScientificAblationStudy(30)` in `src/utils/helixIndustrialAudit.ts` and Module I UI):
 
 1. **Ablation Arms (`30` independent runs each, reporting Mean ± σ & P95):**
    - **Arm 1 — Baseline:** Dynamic V8 heap objects (`~112 B/cell`), full frame redraw (`40/40`), no static verifier (`0%` fault blocking).
@@ -48,8 +49,14 @@ npm ci
 # 2. TypeScript typecheck
 npm run lint
 
-# 3. Run full 53-test verification suite, live C99/Python/WASM Q16.16 parity, comparative baselines & 30-run ablation
+# 3. Run full 76-test verification suite, live C99/Python/WASM Q16.16 parity, comparative baselines & 30-run ablation
 npm test
+
+# 3b. Run dual verification (14 cells: L=SMT-LIB2 contracts | R=executable runtime)
+npx tsx scripts/verify-dual-cells.ts
+
+# 3c. Run extended scientific benchmarks (DecimalExact TS/C99/Py, I4 n=1000, I5 1M cells, I8 RS(8,6), I10 shift33 vs gzip, I11 real crypto, I12 CIEDE2000)
+npx tsx scripts/verify-extended-benchmarks.ts
 
 # 4. Export native Go 1.22+ runtime + formal .smt2 check, verify with Go & Z3
 npx tsx scripts/verify-ci.ts --export-go /tmp/helix-go
@@ -84,6 +91,9 @@ To test HELIX under real-world operational constraints, the repository ships two
 - `src/utils/helixP33MultimodalSim.ts`, `src/components/HolographicAvatarCanvas.tsx`, `src/components/ConversationalAvatarView.tsx` — Pure $\mathbb{P}_{33}$ Deep Learning & 5-domain multimodal projection (33 primes, 33 colors, musical notes/Hz, 96×96 wave-interference RGBA image, WASM) coupled to a WebGL2 3D holographic human facial avatar.
 - `src/utils/helixUiCompiler.ts`, `src/utils/helixUniversalCompiler.ts` — Zero-HTML/CSS WebGL2 declarative UI compiler & 8-target Universal Compiler.
 - `src/utils/helixGoDistribution.ts` — 12-file Go 1.22+ runtime exporter (`helixd`) with `go test -benchmem` & `TestCrossRuntimeQ16Parity`.
+- `src/utils/helixDecimalExact.ts` — Exact decimal arithmetic (`BigInt`, fixed scale $10^{18}$, zero IEEE-754) with `TS === C99 === Python 3` parity.
+- `src/utils/helixShift33.ts`, `src/utils/helixCryptoReal.ts`, `src/utils/primeColor.ts`, `src/utils/helixCube6F.ts` — `shift33`/`unshift33` lossless codec, real audited crypto (Ed25519 RFC 8032, AES-256-GCM, ML-KEM-768, ML-DSA-65, Schnorr NIZK), `CIEDE2000` (`528` pairs), and `Cube6F±` Reed–Solomon `(8,6)` erasure coding.
+- `formal/BoundedSoundness.lean`, `formal/lakefile.lean`, `formal/qf_lra_obligations.smt2` — External proof artifacts (`PENDING_EXTERNAL` when `lake`/`z3` are not installed).
 - `server.ts`, `server/helixIndustrialStore.ts`, `server/helixIndustrialIo.ts` — SQLite WAL persistence, RBAC, static gate parity & real TCP/UDP protocol bridges.
 
 ---

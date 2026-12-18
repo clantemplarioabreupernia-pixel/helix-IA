@@ -258,6 +258,17 @@ import {
   createSculptedHumanHeadGeometry,
 } from './helixHyperHumanAnatomy';
 import {
+  createNanobitMemoryBank,
+  evaluateNanocellCapsule,
+  executeNanoThreeLayerPipeline,
+  HELIX_NANOPIXEL_FRAGMENT_SHADER,
+  packNanobitWord,
+  parseHelixNanoDsl,
+  readNanobitCell,
+  unpackNanobitWord,
+  writeNanobitCell,
+} from './helixNanoEngine';
+import {
   AutomatonStateV2,
   buildHelixTransducerWasmBinary,
   buildQ16ParityWasmBinary,
@@ -276,6 +287,40 @@ import {
   transitionAutomatonV2,
   validateGodelNumberP33,
 } from './helixKernelV2';
+import {
+  decAdd,
+  decDiv,
+  decFromString,
+  decMul,
+  decToQ16,
+  decToString,
+  q16ToDec,
+  runDecimalParityVector,
+} from './helixDecimalExact';
+import {
+  shift33,
+  shift33IndicesToPrimes,
+  shift33PrimesToIndices,
+  shift33Stream,
+  SHIFT33_PRIME_VALUES,
+  unshift33,
+  unshift33Stream,
+} from './helixShift33';
+import {
+  executeHelixSecurityPqcAcl,
+  verifyMlDsa65SignAndAcl,
+  verifyMlKem768RoundTrip,
+  verifyRfc8032Ed25519Vectors,
+  verifySchnorrNizkVector,
+} from './helixCryptoReal';
+import {
+  auditP33PaletteCiede2000,
+  verifyCiede2000ReferenceVector,
+} from './primeColor';
+import {
+  encodeCube6FErasure8x6,
+  reconstructCube6FFromErasures,
+} from './helixCube6F';
 
 export interface TestCaseResult {
   id: string;
@@ -2976,6 +3021,279 @@ export function runHelixTestSuite(): TestCaseResult[] {
       tvReply.compiledTargets.rust.includes('pub const HELIX_ANATOMY_SDF_U: u32 = 72;') &&
       tvReply.compiledTargets.python.includes('HELIX_ANATOMY_SDF_RES = (72, 64)'),
     detail: `HeadVerts=${headPosCount}, Strands=${anatSpec68.hairStrandsCount}, CorneaIOR=${anatSpec68.corneaIor}`,
+  });
+
+  // 69. Arquitectura 3 Capas: Nanobit (Z4 SoA 28B) -> Nanocélula (Filtro Espectral/Biomédico) -> Nanopíxel (Matriz RGBA8 + GLSL)
+  const packedNb = packNanobitWord({
+    z4: 2,
+    polarity: 1,
+    p33Index: 5,
+    wavelengthNm: 528,
+    payloadTag: 333,
+  });
+  const unpackedNb = unpackNanobitWord(packedNb);
+  const miniBank = createNanobitMemoryBank(16);
+  // Celda 0: Z4=0b00 nulo (debe absorberse)
+  writeNanobitCell(miniBank, 0, {
+    z4: 0,
+    polarity: 0,
+    p33Index: 0,
+    wavelengthNm: 528,
+    payloadTag: 1,
+    phaseRad: 0,
+    amplitude: 0.2,
+    frequencyHz: 432,
+    targetCoord: [0, 0, 0],
+  });
+  // Celda 1: banda parásita ámbar 580 nm (debe absorberse por filtro NanoCell 1nm)
+  writeNanobitCell(miniBank, 1, {
+    z4: 2,
+    polarity: 1,
+    p33Index: 1,
+    wavelengthNm: 580,
+    payloadTag: 2,
+    phaseRad: 1.0,
+    amplitude: 0.8,
+    frequencyHz: 432,
+    targetCoord: [0, 0, 0],
+  });
+  // Celda 2: válida Z4=0b10 a 448 nm dentro de cápsula
+  writeNanobitCell(miniBank, 2, {
+    z4: 2,
+    polarity: 1,
+    p33Index: 2,
+    wavelengthNm: 448,
+    payloadTag: 3,
+    phaseRad: 1.57,
+    amplitude: 0.9,
+    frequencyHz: 432,
+    targetCoord: [0.1, 0.1, 0],
+  });
+  const cellRead2 = readNanobitCell(miniBank, 2);
+  const miniFilter = evaluateNanocellCapsule(miniBank, {
+    capsuleName: 'CapsulaTest',
+    mode: 'optical_display',
+    rejectNullZ4: true,
+    allowedZ4Mask: 0b1110,
+    minWavelengthNm: 410,
+    maxWavelengthNm: 700,
+    absorbParasiticAmberBand: true,
+    carrierFreqHz: 432,
+    targetCenter: [0, 0, 0],
+    targetRadius: 2.0,
+  });
+
+  const dslSample = `
+    nanobit Fase : Z4 = 0b10;
+    nanocell Capsula(entrada: Fase) {
+      filter (entrada != 0b00);
+      payload -> transmitir(frecuencia: 432Hz, fase: entrada);
+    }
+    nanopixel Matriz[1024] <- Capsula(Fase) {
+      modular_luz(longitud_onda, elasticidad);
+    }
+  `;
+  const parsedNano = parseHelixNanoDsl(dslSample);
+  const fullNanoSnap = executeNanoThreeLayerPipeline(dslSample, [2, 7, 13, 37]);
+
+  results.push({
+    id: 'nano-three-layer-nanobit-nanocell-nanopixel',
+    name: 'Arquitectura 3 Capas HELIX: Nanobit (Z₄ SoA 28B) → Nanocélula (Filtro 0b00 + 565–600 nm) → Nanopíxel',
+    passed:
+      unpackedNb.z4 === 2 &&
+      unpackedNb.z4BinaryLabel === '0b10' &&
+      unpackedNb.wavelengthNm === 528 &&
+      unpackedNb.payloadTag === 333 &&
+      cellRead2.z4 === 2 &&
+      cellRead2.wavelengthNm === 448 &&
+      miniFilter.passMask[0] === 0 &&
+      miniFilter.passMask[1] === 0 &&
+      miniFilter.passMask[2] === 1 &&
+      miniFilter.absorbedNullZ4Count >= 1 &&
+      miniFilter.absorbedSpectralCount >= 1 &&
+      parsedNano.sourceWasDeclarativeDsl &&
+      parsedNano.nanobitName === 'Fase' &&
+      parsedNano.nanocellName === 'Capsula' &&
+      parsedNano.nanopixelName === 'Matriz' &&
+      parsedNano.matrixSize === 1024 &&
+      parsedNano.carrierFreqHz === 432 &&
+      fullNanoSnap.bank.bytesPerNanobit === 28 &&
+      fullNanoSnap.matrix.rgbaU32.length === 1024 &&
+      fullNanoSnap.cellResult.passedCount > 500 &&
+      fullNanoSnap.cellResult.absorbedNullZ4Count > 0 &&
+      HELIX_NANOPIXEL_FRAGMENT_SHADER.includes('cauchyIndex'),
+    detail: `Z4=${unpackedNb.z4BinaryLabel}, Matrix=${fullNanoSnap.matrix.count}px, Pure=${fullNanoSnap.cellResult.passedCount}/${fullNanoSnap.cellResult.totalInputs} (${fullNanoSnap.cellResult.spectralPurityPct}%)`,
+  });
+
+  // 70. Enrutamiento nanomatrix y compilación verificada SMT en los 8 destinos de HELIX
+  const nanoReply = generateDeterministicSocraticEngineeringReply({
+    message: dslSample,
+    activeProfile: 'SEED_MASTER',
+    matchedCubesSummary: [],
+  });
+  const nanoSmtSolved = solveSmtLib2Native(nanoReply.compiledTargets.smtlib2);
+
+  results.push({
+    id: 'nano-dsl-compiler-8-targets-and-smt',
+    name: 'Compilación DSL Nano (nanobit/nanocell/nanopixel) hacia 8 Lenguajes y Prueba SMT-LIB2',
+    passed:
+      nanoReply.projectSpec.kind === 'nanomatrix' &&
+      nanoReply.smtStatus === 'PROVEN_SAT' &&
+      nanoSmtSolved.status === 'SAT' &&
+      nanoReply.compiledTargets.helixIr.includes('NANO_ARCH_3LAYERS') &&
+      nanoReply.compiledTargets.c99.includes('helix_nanocell_capsula_filter') &&
+      nanoReply.compiledTargets.c99.includes('helix_nanopixel_modulate') &&
+      nanoReply.compiledTargets.rust.includes('pub struct HelixNanobit') &&
+      nanoReply.compiledTargets.python.includes('def nanocell_filter') &&
+      nanoReply.compiledTargets.webgl2.includes('cauchyIndex') &&
+      nanoReply.compiledTargets.smtlib2.includes('nb_wl_nm'),
+    detail: `Kind=${nanoReply.projectSpec.kind}, SMT=${nanoSmtSolved.status}, C99/Rust/Py/GLSL=OK`,
+  });
+
+  // 71. Aritmética Decimal Exacta (BigInt, escala fija 10^18, cero IEEE-754) + paridad FNV-1a
+  const dSum = decAdd(decFromString('0.1'), decFromString('0.2'));
+  const dMul = decMul(decFromString('123.456789'), decFromString('987.654321'), 'HALF_EVEN');
+  const dDivHalfEven = decDiv(decFromString('5'), decFromString('2000000000000000000'), 'HALF_EVEN');
+  const dDivTrunc = decDiv(decFromString('-1'), decFromString('3'), 'TRUNC_ZERO');
+  const dDivFloor = decDiv(decFromString('-1'), decFromString('3'), 'FLOOR');
+  const dPosRt = decToQ16(q16ToDec(-27864, 'HALF_EVEN'), 'HALF_EVEN');
+  const dParity = runDecimalParityVector();
+
+  results.push({
+    id: 'decimal-exact-bigint-1e18-and-q16-parity',
+    name: 'Aritmética Decimal Exacta (BigInt 10¹⁸): 0.1+0.2===0.3, redondeos, round-trip Q16.16 y digest paridad',
+    passed:
+      decToString(dSum) === '0.3' &&
+      decToString(dMul) === '121932.631112635269' &&
+      decToString(dDivHalfEven) === '0.000000000000000002' &&
+      decToString(dDivTrunc) === '-0.333333333333333333' &&
+      decToString(dDivFloor) === '-0.333333333333333334' &&
+      dPosRt === -27864 &&
+      dParity.scaledDigestHex === '0xb58335218f018ba5',
+    detail: `0.1+0.2=${decToString(dSum)}, Q16rt=${dPosRt}, FNV1a=${dParity.scaledDigestHex}`,
+  });
+
+  // 72. Corrimiento cíclico 33 en 33 (I10): compresión sin pérdida por bloques de 33 símbolos P₃₃
+  const constBlock33 = new Array<number>(33).fill(17);
+  const encConst = shift33(constBlock33);
+  const decConst = unshift33(encConst);
+  const structSeq33: number[] = [];
+  for (let b = 0; b < 33; b++) {
+    for (let i = 0; i < 33; i++) {
+      structSeq33.push((b + (i < 22 ? 0 : i - 21)) % 33);
+    }
+  }
+  const encStream33 = shift33Stream(structSeq33);
+  const decStream33 = unshift33Stream(encStream33.serializedBytes);
+  const stream33Exact =
+    decStream33.length === structSeq33.length &&
+    decStream33.every((v, idx) => v === structSeq33[idx]);
+  const const33Exact =
+    decConst.length === 33 && decConst.every((v, idx) => v === constBlock33[idx]);
+
+  results.push({
+    id: 'shift33-lossless-cyclic-compression-i10',
+    name: 'Corrimiento cíclico 33 en 33 (I10): round-trip sin pérdida en bloque constante y flujo N=33 (1.089 símbolos)',
+    passed:
+      encConst.mode === 2 &&
+      encConst.compressedBytes === 2 &&
+      const33Exact &&
+      encStream33.totalSymbols === 1089 &&
+      encStream33.compressedBytes < encStream33.rawBytesBaseline &&
+      stream33Exact,
+    detail: `const=${encConst.compressedBytes}B/33B, stream=${encStream33.compressedBytes}B/1089B (${encStream33.compressionRatio}x), exact=${stream33Exact}`,
+  });
+
+  // 73. Criptografía real auditada (I11 síncrona): Ed25519 RFC 8032, ML-KEM-768, ML-DSA-65, Schnorr NIZK y fachada ACL
+  const edVec = verifyRfc8032Ed25519Vectors();
+  const kemVec = verifyMlKem768RoundTrip();
+  const dsaVec = verifyMlDsa65SignAndAcl('HELIX_TEST_73_ACL');
+  const nizkVec = verifySchnorrNizkVector();
+  const pqcAcl = executeHelixSecurityPqcAcl('08_security_pqc_acl');
+
+  results.push({
+    id: 'real-crypto-ed25519-mlkem-mldsa-nizk-i11',
+    name: 'Criptografía real auditada (I11): Ed25519 RFC 8032, ML-KEM-768, ML-DSA-65, Schnorr NIZK y PQC ACL',
+    passed:
+      edVec.test1Pass &&
+      edVec.test2Pass &&
+      kemVec.passed &&
+      dsaVec.passed &&
+      nizkVec.passed &&
+      pqcAcl.pqcVerified &&
+      pqcAcl.signatureBytes === 3309,
+    detail: `Ed25519=${edVec.test1Pass && edVec.test2Pass}, ML-KEM-768=${kemVec.passed}(ss=${kemVec.sharedSecretBytes}B), ML-DSA-65=${dsaVec.passed}(sig=${dsaVec.signatureBytes}B), NIZK=${nizkVec.passed}`,
+  });
+
+  // 74. Colorimetría perceptual CIEDE2000 (I12): vector oficial Sharma 2005 + 528 pares de la paleta P₃₃
+  const deRef = verifyCiede2000ReferenceVector();
+  const paletteAudit = auditP33PaletteCiede2000(
+    RUNES.map((t) => ({ prime: t.prime, hex: t.colorHex, rgb: t.rgb })),
+  );
+
+  results.push({
+    id: 'ciede2000-p33-528-pairs-i12',
+    name: 'CIEDE2000 (I12): vector oficial Sharma 2005 (2.0425) + auditoría sobre los 528 pares de la paleta P₃₃',
+    passed:
+      deRef.passed &&
+      paletteAudit.totalColors === 33 &&
+      paletteAudit.pairCount === 528 &&
+      paletteAudit.minDeltaE00 > 0 &&
+      paletteAudit.maxDeltaE00 > paletteAudit.medianDeltaE00 &&
+      paletteAudit.medianDeltaE00 > paletteAudit.minDeltaE00,
+    detail: `ref=${deRef.computed}(err=${deRef.absError}), pares=${paletteAudit.pairCount}, min=${paletteAudit.minDeltaE00}, med=${paletteAudit.medianDeltaE00}, max=${paletteAudit.maxDeltaE00}, <2.0=${paletteAudit.pairsBelowJnd2}`,
+  });
+
+  // 75. Cube6F± Reed-Solomon (8,6) erasure coding (I8): reconstrucción exhaustiva de los 15 pares de caras perdidas
+  const erasureBase = encodePrimesToConjugateCube('test75_rs86', [2, 5, 11, 29, 73, 137], 1);
+  const erasureCw = encodeCube6FErasure8x6(erasureBase);
+  let rsPairsOk = 0;
+  for (let i = 0; i < 6; i++) {
+    for (let j = i + 1; j < 6; j++) {
+      const pShards: (Uint8Array | null)[] = erasureCw.positiveShards8.slice();
+      const nShards: (Uint8Array | null)[] = erasureCw.negativeShards8.slice();
+      pShards[i] = null;
+      pShards[j] = null;
+      nShards[i] = null;
+      nShards[j] = null;
+      const rec = reconstructCube6FFromErasures('test75_rs86', pShards, nShards);
+      if (rec.cube.conjugateCidSha256 === erasureBase.conjugateCidSha256) {
+        rsPairsOk++;
+      }
+    }
+  }
+
+  results.push({
+    id: 'cube6f-reed-solomon-8x6-erasure-i8',
+    name: 'Cube6F± Reed–Solomon (8,6) sobre GF(2⁸) (I8): recuperación exacta de los 15 pares de caras perdidas (±)',
+    passed:
+      erasureCw.dataBytesPerPlane === 30 &&
+      erasureCw.parityBytesPerPlane === 10 &&
+      erasureCw.totalBytesBothPlanes === 80 &&
+      rsPairsOk === 15,
+    detail: `pares=${rsPairsOk}/15 exactos, overhead=${erasureCw.overheadPct}%, total=${erasureCw.totalBytesBothPlanes}B`,
+  });
+
+  // 76. Cierre biyectivo de los 33 primos [2..137] en las capas de codificación base
+  const p33AllIndices = Array.from({ length: 33 }, (_, i) => i);
+  const p33RoundTripPrimes = shift33IndicesToPrimes(p33AllIndices);
+  const p33RoundTripIndices = shift33PrimesToIndices(p33RoundTripPrimes);
+  const shift33BijectionOk =
+    SHIFT33_PRIME_VALUES.length === 33 &&
+    p33RoundTripPrimes.every((p, i) => p === HELIX_33_PRIMES[i]) &&
+    p33RoundTripIndices.every((v, i) => v === i);
+  const isoAudit76 = buildP33IsomorphismMatrix().audit;
+
+  results.push({
+    id: 'p33-prime-closure-across-base-layers',
+    name: 'Cierre de los 33 primos [2..137]: P₃₃, Hz, ángulo áureo, AFI, shift33, Cube6F± y Nanobit',
+    passed:
+      isoAudit76.bijectionComplete &&
+      new Set(RUNES.map((t) => t.name)).size === 33 &&
+      new Set(RUNES.map((t) => t.osTag)).size === 33 &&
+      shift33BijectionOk &&
+      HELIX_GO_OPCODE_DEFINITIONS.length >= 33,
+    detail: `P33=${isoAudit76.uniquePrimes}, Hz=${isoAudit76.uniqueFrequencies}, Color=${isoAudit76.uniqueColors}, AFI=${isoAudit76.uniquePhonemes}, shift33=${shift33BijectionOk}, opcodesCompuestos=${HELIX_GO_OPCODE_DEFINITIONS.length}`,
   });
 
   return results;

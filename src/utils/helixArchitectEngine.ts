@@ -21,6 +21,11 @@ import { parseCharacterStudioSpec } from './helixCharacterStudio';
 import { buildProceduralCube6FCinemaSpecs } from './helixModelIngestor';
 import { buildPhotorealCinemaLanguageSpec } from './helixPhotorealCinema';
 import { buildHyperAnatomyLanguageSpec } from './helixHyperHumanAnatomy';
+import {
+  buildNanoTargetsPayload,
+  executeNanoThreeLayerPipeline,
+  NanoThreeLayerSnapshot,
+} from './helixNanoEngine';
 
 export interface ArchitectChatMessage {
   role: 'user' | 'assistant';
@@ -38,6 +43,7 @@ export interface MultimodalAttachmentMeta {
 
 export type HelixProjectKind =
   | 'cinema_6d'
+  | 'nanomatrix'
   | 'audio_synth'
   | 'orbital_3d'
   | 'physics_game'
@@ -129,6 +135,13 @@ export function detectSeedProfileFromPrompt(
     return 'AUDIO_DSP';
   }
   if (
+    /\b(nanobit|nanobits|nanoc[eé]lula|nanocelulas|nanocell|nanop[ií]xel|nanopixeles|nanopixel|modular_luz|z4\s*=)\b/.test(
+      low,
+    )
+  ) {
+    return 'GAME_RENDER_3D';
+  }
+  if (
     /\b(juego|game|render|3d|shader|webgl|cauchy|malla|lidar|avatar|video|cine|hologr|órbit|orbit|planeta|nave|partícul|particul)\b/.test(
       low,
     )
@@ -166,10 +179,14 @@ export function classifyProjectKindAndIntent(prompt: string): {
   intent: 'create_project' | 'technical_qa';
 } {
   const low = prompt.toLowerCase().trim();
-  const hasCreateVerb =
-    /\b(crea|crear|diseña|diseñar|construye|construir|genera|generar|haz|hacer|simula|simular|muestra|mostrar|programa|programar|sintetiza|sintetizar|arma|armar|dame|imprime|imprimir|materializa|materializar|modela|modelar)\b/.test(
+  const hasNanoDslOrConcept =
+    /\b(nanobit|nanobits|nanoc[eé]lula|nanoc[eé]lulas|nanocell|nanocells|nanop[ií]xel|nanop[ií]xeles|nanopixel|nanopixels|modular_luz)\b/.test(
       low,
-    );
+    ) || /nanobit\s+[a-z_]/i.test(prompt);
+  const hasCreateVerb =
+    /\b(crea|crear|diseña|diseñar|construye|construir|genera|generar|haz|hacer|simula|simular|muestra|mostrar|programa|programar|sintetiza|sintetizar|arma|armar|dame|imprime|imprimir|materializa|materializar|modela|modelar|implementa|implementar|desarrolla|desarrollar|compila|compilar|ejecuta|ejecutar)\b/.test(
+      low,
+    ) || /nanobit\s+[A-Za-z_].*:\s*Z4/i.test(prompt);
   const looksLikeQuestion =
     (low.startsWith('¿') ||
       low.endsWith('?') ||
@@ -179,7 +196,9 @@ export function classifyProjectKindAndIntent(prompt: string): {
     !hasCreateVerb;
 
   let kind: HelixProjectKind = 'general_kernel';
-  if (
+  if (hasNanoDslOrConcept) {
+    kind = 'nanomatrix';
+  } else if (
     /\b(juego|game|arcade|defensor|rebote|pelota|nave|colisi|objetivo|puntaje|tablero)\b/.test(
       low,
     )
@@ -239,6 +258,11 @@ function buildInteractiveProjectSpec(
       title: 'Estudio Cinematográfico 6D · Cauchy PBR & Cube6F (±)',
       domain: 'Renderizado Volumétrico WebGL2 + Audio Espacial 48 kHz',
       hint: 'Arrastra para orbitar 6DoF, cambia lentes (24/50/85 mm), adjunta .GLB/.OBJ/.STL/imagen/video para materializar en 3D o exporta .STL / .GLB / WebM con audio.',
+    },
+    nanomatrix: {
+      title: 'Motor Nano 3 Capas · Nanobit Z₄ → Nanocélula → Nanopíxel',
+      domain: 'Memoria SoA Q16.16 · Filtro Espectral/Biomédico · Matriz Sub-Onda',
+      hint: 'Haz clic en la matriz para inyectar Nanobits Z₄ (0b00..0b11), alterna el filtro Nanocélula (absorción 0b00 y banda parásita 565-600 nm) o cambia entre modo Óptico y Cápsula Biomédica.',
     },
     audio_synth: {
       title: `Sintetizador Polifónico P₃₃ (${baseFreqHz} Hz)`,
@@ -413,9 +437,11 @@ function buildProjectSpecificAddons(
     hairStrands: number;
     corneaIor: number;
   },
+  nanoSnap?: NanoThreeLayerSnapshot | null,
 ): CompiledCertificationTargets {
   const { baseFreqHz, dampingQ16, stiffnessQ16, particleCount } = spec.parameters;
   const headerBanner = `Proyecto: ${spec.projectTitle} | Dominio: ${spec.domainLabel} | Primos P33: [${primes.join(', ')}]`;
+  const nanoTargets = nanoSnap ? buildNanoTargetsPayload(nanoSnap) : null;
 
   const c99CinemaDefs = cinemaSeed
     ? [
@@ -445,6 +471,7 @@ function buildProjectSpecificAddons(
     `#define HELIX_PROJECT_DAMP_Q16 ${dampingQ16}`,
     `#define HELIX_PROJECT_STIFF_Q16 ${stiffnessQ16}`,
     ...(c99CinemaDefs ? [c99CinemaDefs] : []),
+    ...(nanoTargets ? [nanoTargets.c99Prelude] : []),
     '',
     baseTargets.c99,
   ].join('\n');
@@ -471,6 +498,7 @@ function buildProjectSpecificAddons(
     `HELIX_PROJECT_DAMP_Q16 = ${dampingQ16}`,
     `HELIX_PROJECT_STIFF_Q16 = ${stiffnessQ16}`,
     ...(pyCinemaDefs ? [pyCinemaDefs] : []),
+    ...(nanoTargets ? [nanoTargets.pythonPrelude] : []),
     '',
     baseTargets.python,
   ].join('\n');
@@ -496,6 +524,7 @@ function buildProjectSpecificAddons(
     `pub const HELIX_PROJECT_DAMP_Q16: i32 = ${dampingQ16};`,
     `pub const HELIX_PROJECT_STIFF_Q16: i32 = ${stiffnessQ16};`,
     ...(rustCinemaDefs ? [rustCinemaDefs] : []),
+    ...(nanoTargets ? [nanoTargets.rustPrelude] : []),
     '',
     baseTargets.rust,
   ].join('\n');
@@ -508,6 +537,7 @@ function buildProjectSpecificAddons(
           `// Lenguaje Escena TV/6D: mode=${cinemaSeed.mode}, rig24=${cinemaSeed.archetype}, sdf=${cinemaSeed.sculptRes[0]}x${cinemaSeed.sculptRes[1]}, strands=${cinemaSeed.hairStrands}, ev=${cinemaSeed.exposureEv}, audioHz=48000`,
         ]
       : []),
+    ...(nanoTargets ? [nanoTargets.goCommentAndDefs] : []),
     '',
     baseTargets.go,
   ].join('\n');
@@ -520,19 +550,27 @@ function buildProjectSpecificAddons(
       ].join('\n') + '\n'
     : '';
 
+  const irNanoHeader = nanoTargets ? `${nanoTargets.irHeader}\n` : '';
   const glslCinemaHeader = cinemaSeed
     ? `// Cinema6D Shader DNA: mode=${cinemaSeed.mode} sdf=${cinemaSeed.sculptRes[0]}x${cinemaSeed.sculptRes[1]} cornea_ior=${cinemaSeed.corneaIor} ev=${cinemaSeed.exposureEv} disp=${cinemaSeed.anamorphicDispersion} cauchy_n=(${cinemaSeed.cauchyIndices.join(', ')})\n`
     : '';
+  const webgl2Out = nanoTargets
+    ? `// ${headerBanner}\n${nanoTargets.webgl2Code}\n\n${baseTargets.webgl2}`
+    : `// ${headerBanner}\n${glslCinemaHeader}${baseTargets.webgl2}`;
+
+  const smtlibOut = nanoTargets
+    ? `; ${headerBanner}\n${baseTargets.smtlib2.replace('(check-sat)', `${nanoTargets.smtAssertions}\n(check-sat)`)}`
+    : `; ${headerBanner}\n${baseTargets.smtlib2}`;
 
   return {
-    helixIr: `; ${headerBanner}\n${irCinemaHeader}${baseTargets.helixIr}`,
+    helixIr: `; ${headerBanner}\n${irCinemaHeader}${irNanoHeader}${nanoSnap ? `${nanoSnap.program.canonicalNanoDsl}\n\n` : ''}${baseTargets.helixIr}`,
     c99: c99Header,
     rust: rustHeader,
     go: goHeader,
     python: pyHeader,
-    wasm: `;; ${headerBanner}\n${baseTargets.wasm}`,
-    webgl2: `// ${headerBanner}\n${glslCinemaHeader}${baseTargets.webgl2}`,
-    smtlib2: `; ${headerBanner}\n${baseTargets.smtlib2}`,
+    wasm: `;; ${headerBanner}\n${nanoTargets ? `${nanoTargets.wasmComment}\n` : ''}${baseTargets.wasm}`,
+    webgl2: webgl2Out,
+    smtlib2: smtlibOut,
   };
 }
 
@@ -721,6 +759,11 @@ export function generateDeterministicSocraticEngineeringReply(params: {
       ? buildHyperAnatomyLanguageSpec(combinedPrimes, charSpec?.accentColorHex || '#06b6d4')
       : null;
 
+  const nanoSnap =
+    kind === 'nanomatrix'
+      ? executeNanoThreeLayerPipeline(message, combinedPrimes)
+      : null;
+
   const compiledTargets = buildProjectSpecificAddons(
     projectSpec,
     combinedPrimes,
@@ -742,6 +785,7 @@ export function generateDeterministicSocraticEngineeringReply(params: {
           corneaIor: hyperAnatomy.corneaIor,
         }
       : undefined,
+    nanoSnap,
   );
 
   const certificationDigestHex = computeFnv1a64Hex(
@@ -782,7 +826,18 @@ export function generateDeterministicSocraticEngineeringReply(params: {
   let pedagogicalFormula = 'ℒ_Ω = T_Clifford - V_Connes sobre subanillo primo P₃₃ = {2..137}';
   let followUpQuestions: string[] = [];
 
-  if (kind === 'cinema_6d') {
+  if (kind === 'nanomatrix' && nanoSnap) {
+    pedagogicalFormula = `Nanobit(Z₄ SoA 28B) → Nanocell(${nanoSnap.cellResult.passedCount}/${nanoSnap.cellResult.totalInputs} puros, pureza ${nanoSnap.cellResult.spectralPurityPct}%) → Nanopixel[${nanoSnap.matrix.count}]`;
+    domainLesson =
+      `Implementé y compilé la arquitectura de 3 capas Nanobit → Nanocélula → Nanopíxel en HELIX (HELIX IR, C99, Rust, Go, Python, WASM, WebGL2 GLSL y SMT-LIB2):\n` +
+      `• Capa 1 (Nanobit "${nanoSnap.program.nanobitName}" Z₄): ${nanoSnap.bank.capacity} celdas empaquetadas sin GC (28 B/celda en Uint32Array + Q16.16, palabra inicial ${nanoSnap.sampleWordsHex[0] ?? '0x0'}).\n` +
+      `• Capa 2 (Nanocélula "${nanoSnap.program.nanocellName}"): filtro determinista puro que transmitió ${nanoSnap.cellResult.passedCount} nanobits puros y absorbió ${nanoSnap.cellResult.absorbedNullZ4Count} estados nulos (0b00) + ${nanoSnap.cellResult.absorbedSpectralCount} longitudes de onda parásitas (565–600 nm), alcanzando ${nanoSnap.cellResult.spectralPurityPct}% de pureza espectral.\n` +
+      `• Capa 3 (Nanopíxel "${nanoSnap.program.nanopixelName}[${nanoSnap.matrix.count}]"): modulación sub-onda directa en búfer Uint32Array RGBA8 con dispersión Cauchy n(λ) y viscoelasticidad Kelvin–Voigt a ${nanoSnap.program.carrierFreqHz} Hz.`;
+    followUpQuestions = [
+      'Cambia a modo cápsula biomédica dirigida con nanobits Z4 = 0b11',
+      'Corrobora en servidor C99, Python y SMT-LIB2 de la matriz de nanopíxeles',
+    ];
+  } else if (kind === 'cinema_6d') {
     pedagogicalFormula = 'ADN HELIX → AST P₃₃ ∧ Rig24 ∧ Cauchy (700/546.1/435.8 nm) ∧ 8 Targets SMT';
     domainLesson =
       `Compilé el programa semilla "${projectSpec.projectTitle}" en el lenguaje HELIX (HELIX IR, C99, Rust, Go, Python, WASM, WebGL2 y SMT-LIB2) con directivas de escena 6D, óptica de Cauchy${charSpec && charSpec.mode !== 'cube_core' ? `, actor ${charSpec.archetype} Rig24 (${charSpec.primaryColorHex})${charSpec.includeTvSet ? ' + Set TV' : ''}` : ''} y síntesis estéreo de 48 kHz. El visor en pantalla ejecuta esta semilla en tiempo real para que puedas validarla y exportar sus códigos o activos.`;

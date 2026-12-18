@@ -699,7 +699,10 @@ export function evaluateTokenAgainstAutomaton(
       };
     }
 
-    if ((normOp === 'FILE_WRITE' || normOp === 'FILE_DEL') && !state.authenticated) {
+    if (
+      (normOp === 'FILE_WRITE' || normOp === 'FILE_DEL' || normOp === 'IO_GUARD') &&
+      !state.authenticated
+    ) {
       return {
         token: tok,
         allowed: false,

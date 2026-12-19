@@ -1,5 +1,7 @@
 import { RUNES } from '../data/runes';
 import { INITIAL_COMPOUND_VOCABULARY } from '../data/vocabulary';
+import { runHelixFormalProofSuite } from './helixFormalVerifier';
+import { runBinaryTransportBenchmark } from './helixBinaryTransport';
 import {
   computeGodelProduct,
   factorizeGodelNumber,
@@ -3233,15 +3235,16 @@ export function runHelixTestSuite(): TestCaseResult[] {
 
   results.push({
     id: 'ciede2000-p33-528-pairs-i12',
-    name: 'CIEDE2000 (I12): vector oficial Sharma 2005 (2.0425) + auditoría sobre los 528 pares de la paleta P₃₃',
+    name: 'CIEDE2000 (I12): vector oficial Sharma 2005 (2.0425) + 528 pares P₃₃ con ΔE₀₀ ≥ 5.0 garantizado',
     passed:
       deRef.passed &&
       paletteAudit.totalColors === 33 &&
       paletteAudit.pairCount === 528 &&
-      paletteAudit.minDeltaE00 > 0 &&
-      paletteAudit.maxDeltaE00 > paletteAudit.medianDeltaE00 &&
-      paletteAudit.medianDeltaE00 > paletteAudit.minDeltaE00,
-    detail: `ref=${deRef.computed}(err=${deRef.absError}), pares=${paletteAudit.pairCount}, min=${paletteAudit.minDeltaE00}, med=${paletteAudit.medianDeltaE00}, max=${paletteAudit.maxDeltaE00}, <2.0=${paletteAudit.pairsBelowJnd2}`,
+      paletteAudit.minDeltaE00 >= 5.0 &&
+      paletteAudit.pairsBelowDistinct5 === 0 &&
+      paletteAudit.pairsBelowJnd2 === 0 &&
+      paletteAudit.maxDeltaE00 > paletteAudit.medianDeltaE00,
+    detail: `ref=${deRef.computed}(err=${deRef.absError}), pares=${paletteAudit.pairCount}, min=${paletteAudit.minDeltaE00}, med=${paletteAudit.medianDeltaE00}, max=${paletteAudit.maxDeltaE00}, <5.0=${paletteAudit.pairsBelowDistinct5}`,
   });
 
   // 75. Cube6F± Reed-Solomon (8,6) erasure coding (I8): reconstrucción exhaustiva de los 15 pares de caras perdidas
@@ -3296,5 +3299,59 @@ export function runHelixTestSuite(): TestCaseResult[] {
     detail: `P33=${isoAudit76.uniquePrimes}, Hz=${isoAudit76.uniqueFrequencies}, Color=${isoAudit76.uniqueColors}, AFI=${isoAudit76.uniquePhonemes}, shift33=${shift33BijectionOk}, opcodesCompuestos=${HELIX_GO_OPCODE_DEFINITIONS.length}`,
   });
 
+  // 77. Motor de verificación formal nativo autocontenido (QF_LRA + Farkas + QF_LIA + Hoare + ACL)
+  const formalReport = runHelixFormalProofSuite();
+  const allFarkasOk = formalReport.certificates
+    .filter((c) => c.farkasCertificate !== null)
+    .every((c) => c.farkasCertificate!.independentlyVerified);
+
+  results.push({
+    id: 'native-formal-prover-qflra-farkas',
+    name: 'Verificador formal nativo autocontenido: 7 obligaciones PROVEN con certificados Farkas y SHA-256',
+    passed:
+      formalReport.externalDependencies === 'NONE' &&
+      formalReport.allProven &&
+      formalReport.provenCount === 7 &&
+      allFarkasOk &&
+      /^[0-9a-f]{64}$/.test(formalReport.suiteSha256),
+    detail: `proven=${formalReport.provenCount}/${formalReport.totalObligations}, farkasOk=${allFarkasOk}, suiteSha=${formalReport.suiteSha256.slice(0, 12)}, t=${formalReport.totalLatencyMs}ms`,
+  });
+
+  // 78. Separabilidad perceptual estricta ΔE₀₀ ≥ 5.0 en la paleta P₃₃ optimizada en CIELAB
+  results.push({
+    id: 'optimized-p33-cielab-min-de5',
+    name: 'Paleta P₃₃ max-min CIELAB: 33 colores únicos y los 528 pares con ΔE₀₀ ≥ 5.0',
+    passed:
+      new Set(RUNES.map((r) => r.colorHex)).size === 33 &&
+      paletteAudit.pairCount === 528 &&
+      paletteAudit.minDeltaE00 >= 5.0 &&
+      paletteAudit.pairsBelowDistinct5 === 0,
+    detail: `minΔE00=${paletteAudit.minDeltaE00}, closest=(p=${paletteAudit.closestPair.primeA} vs p=${paletteAudit.closestPair.primeB}), <5.0=${paletteAudit.pairsBelowDistinct5}`,
+  });
+
+  // 79. Transporte binario zero-overhead: shift33 + Drako-Quant Q16 + EXACT_LOSSLESS + Frame WS RFC 6455 (FNV-1a)
+  const transportBench = runBinaryTransportBenchmark([64, 256]);
+  const transportAllExact = transportBench.entries.every(
+    (e) => e.roundTripExact && e.tamperRejected && e.wsFrameBytes > 0,
+  );
+  const drako256 = transportBench.entries.find(
+    (e) => e.mode === 'DRAKO_QUANT_Q16' && e.cells === 256,
+  );
+  const lossless256 = transportBench.entries.find(
+    (e) => e.mode === 'EXACT_LOSSLESS' && e.cells === 256,
+  );
+
+  results.push({
+    id: 'binary-transport-shift33-drako-ws',
+    name: 'Transporte binario zero-overhead (shift33 + Drako-Quant Q16 + Frame WS RFC 6455 con FNV-1a 32-bit)',
+    passed:
+      transportBench.shift33SymbolicStreamCheck.roundTripExact &&
+      transportAllExact &&
+      Boolean(drako256 && drako256.compressionRatio > 1.5) &&
+      Boolean(lossless256 && lossless256.maxAbsQuantErrorVsFloat32 === 0),
+    detail: `drako256=${drako256?.compressionRatio}x(${drako256?.wsFrameBytes}B/${drako256?.rawSoABytes}B, enc=${drako256?.encodeUs}us), exactErr=${lossless256?.maxAbsQuantErrorVsFloat32}, tamperRejected=${transportAllExact}`,
+  });
+
   return results;
 }
+

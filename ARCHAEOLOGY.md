@@ -8,8 +8,9 @@ Este documento conserva la evidencia verificable de evolución de este repositor
 
 | Campo | Valor verificado en disco | Fuente |
 | --- | --- | --- |
-| Nombre del paquete | `helix-symbolic-vm` (`v1.6.0`, `Apache-2.0`) | `package.json` |
-| Nombre en metadatos de plataforma | `" Lenguaje Simbólico  IA agente "` | `metadata.json` |
+| Nombre oficial actual | `HELIX-00-33 — Máquina Virtual Simbólica Determinista (helix-symbolic-vm v1.6.0)` | `metadata.json`, `index.html`, `README.md`, `CITATION.cff` |
+| Nombre del paquete (slug) | `helix-symbolic-vm` (`v1.6.0`, `Apache-2.0`) | `package.json` |
+| Nombre histórico previo en metadatos | `" Lenguaje Simbólico  IA agente "` *(renombrado el 2026-12-18)* | Registro histórico |
 | Esquema base interno | `helix.dna/v1.5` | `src/utils/helixDna.ts:114` |
 | Esquema de catálogo en disco | `helix.dna.catalog/v2.0` (`164` células) | `src/data/helix_dna_catalog.json:2-3` |
 | Evidencia temporal más antigua verificable | `2026-11-23T02:12:51.9728462-05:00` | `src/data/helix_dna_catalog.json:4` |

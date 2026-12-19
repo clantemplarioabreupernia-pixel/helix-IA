@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,8 +36,49 @@ function checkJsonNoBom(relPath: string): void {
   JSON.parse(raw.toString('utf8'));
 }
 
+function detectGcc(): boolean {
+  const res = spawnSync('gcc', ['--version'], { stdio: 'pipe' });
+  return !res.error && res.status === 0;
+}
+
+function detectPython3(): { cmd: string; prefixArgs: string[] } | null {
+  const candidates: Array<{ cmd: string; prefixArgs: string[] }> = [
+    { cmd: 'python3', prefixArgs: [] },
+    { cmd: 'python', prefixArgs: [] },
+    { cmd: 'py', prefixArgs: ['-3'] },
+  ];
+  for (const c of candidates) {
+    const res = spawnSync(c.cmd, [...c.prefixArgs, '--version'], { encoding: 'utf8', stdio: 'pipe' });
+    if (res.error || res.status !== 0) continue;
+    const ver = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
+    if (/^Python\s+3\./m.test(ver)) {
+      return c;
+    }
+  }
+  return null;
+}
+
+function exportGoAndSmt2(exportDir: string): void {
+  const absExport = path.resolve(process.cwd(), exportDir);
+  const files = buildHelixSiliconGoProject(DEFAULT_HELIX_PHYSICS_PROGRAM);
+  for (const f of files) {
+    const target = path.join(absExport, f.path);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, f.content, 'utf8');
+  }
+  const smt2 = exportScriptToSmtLib2(DEFAULT_HELIX_PHYSICS_PROGRAM, 'CI_FORMAL_CHECK');
+  fs.writeFileSync(path.join(absExport, 'formal_check.smt2'), smt2, 'utf8');
+  console.log(`[GO + SMT2 EXPORT] Wrote ${files.length} Go files + formal_check.smt2 to ${absExport}`);
+}
+
 function main(): void {
   console.log('=== HELIX Reproducible CI Verification ===');
+
+  const exportOnlyDir = parseArg('--export-go-only');
+  if (exportOnlyDir) {
+    exportGoAndSmt2(exportOnlyDir);
+    return;
+  }
 
   // 1. Validate JSON catalog cleanliness (no UTF-8 BOM)
   checkJsonNoBom('package.json');
@@ -98,11 +139,13 @@ function main(): void {
   const expectedLine = `Q16_POS=${q16Ref.finalPosQ16} Q16_VEL=${q16Ref.finalVelQ16} FNV1A=${q16Ref.fnv1aDigestHex}`;
   const expectedOmegaLine = `OMEGA_Q16=(${omegaRef.finalXQ16},${omegaRef.finalYQ16},${omegaRef.finalZQ16}) OMEGA_FNV1A=${omegaRef.fnv1aDigestHex}`;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'helix-parity-'));
+  const hasGcc = detectGcc();
+  const pyCmd = detectPython3();
   let c99ParityOk: boolean | null = null;
   let pyParityOk: boolean | null = null;
 
   try {
-    try {
+    if (hasGcc) {
       const c99Src = compilerV2.transpile(samplePrimes, { target: 'c99' });
       const cPath = path.join(tmpDir, 'helix_q16.c');
       const binPath = path.join(tmpDir, 'helix_q16');
@@ -114,30 +157,28 @@ function main(): void {
         console.error(`[FAIL] C99 Q16/OMEGA parity mismatch: "${cOut}" (expected "${expectedLine}" and "${expectedOmegaLine}")`);
         process.exit(1);
       }
-    } catch (err) {
-      const msg = String(err);
-      if (!msg.includes('ENOENT')) throw err;
+    } else {
+      console.log('[SKIP] gcc not found in PATH — skipping live C99 parity check.');
     }
 
-    try {
+    if (pyCmd) {
       const pySrc = compilerV2.transpile(samplePrimes, { target: 'python' });
       const pyPath = path.join(tmpDir, 'helix_q16.py');
       fs.writeFileSync(pyPath, pySrc, 'utf8');
-      const pyOut = execFileSync('python3', [pyPath], { encoding: 'utf8' }).trim();
+      const pyOut = execFileSync(pyCmd.cmd, [...pyCmd.prefixArgs, pyPath], { encoding: 'utf8' }).trim();
       const expectedPy = `(${q16Ref.finalPosQ16}, ${q16Ref.finalVelQ16}, '${q16Ref.fnv1aDigestHex}') (${omegaRef.finalXQ16}, ${omegaRef.finalYQ16}, ${omegaRef.finalZQ16}, '${omegaRef.fnv1aDigestHex}')`;
       pyParityOk = pyOut === expectedPy;
       if (!pyParityOk) {
         console.error(`[FAIL] Python3 Q16/OMEGA parity mismatch: "${pyOut}" !== "${expectedPy}"`);
         process.exit(1);
       }
-    } catch (err) {
-      const msg = String(err);
-      if (!msg.includes('ENOENT')) throw err;
+    } else {
+      console.log('[SKIP] Python 3 not available (or Windows Store stub rejected) — skipping live Python parity check.');
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-  console.log('[CROSS_RUNTIME_EXEC]', JSON.stringify({ c99GccVerified: c99ParityOk, python3Verified: pyParityOk, expectedDigest: q16Ref.fnv1aDigestHex, expectedOmegaDigest: omegaRef.fnv1aDigestHex }));
+  console.log('[CROSS_RUNTIME_EXEC]', JSON.stringify({ c99GccVerified: c99ParityOk, python3Verified: pyParityOk, pythonCmd: pyCmd ? [pyCmd.cmd, ...pyCmd.prefixArgs].join(' ') : null, expectedDigest: q16Ref.fnv1aDigestHex, expectedOmegaDigest: omegaRef.fnv1aDigestHex }));
 
   const baselines = runScientificComparativeBaselines(INITIAL_COMPOUND_VOCABULARY);
   console.log('[BASELINES]', JSON.stringify(baselines));
@@ -148,16 +189,7 @@ function main(): void {
   // 4. Optional Go 1.22+ & SMT-LIBv2 export for native `go test -benchmem` and `z3`
   const exportDir = parseArg('--export-go');
   if (exportDir) {
-    const absExport = path.resolve(process.cwd(), exportDir);
-    const files = buildHelixSiliconGoProject(DEFAULT_HELIX_PHYSICS_PROGRAM);
-    for (const f of files) {
-      const target = path.join(absExport, f.path);
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, f.content, 'utf8');
-    }
-    const smt2 = exportScriptToSmtLib2(DEFAULT_HELIX_PHYSICS_PROGRAM, 'CI_FORMAL_CHECK');
-    fs.writeFileSync(path.join(absExport, 'formal_check.smt2'), smt2, 'utf8');
-    console.log(`[GO + SMT2 EXPORT] Wrote ${files.length} Go files + formal_check.smt2 to ${absExport}`);
+    exportGoAndSmt2(exportDir);
   }
 }
 

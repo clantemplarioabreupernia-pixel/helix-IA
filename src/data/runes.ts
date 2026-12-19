@@ -1,4 +1,4 @@
-import { derivePrimeColor } from '../utils/primeColor';
+import { getOptimizedP33Palette } from '../utils/primeColor';
 
 export type GrammaticalRole = 'Entidad' | 'Operación' | 'Modificador';
 
@@ -100,8 +100,10 @@ const BASE_TOKENS: BaseTokenDefinition[] = [
   { index: 33, glyph: 'ᛥ', name: 'ROM', phoneme: '/st/', prime: 137, frequencyHz: 280.0211, meaning: 'Segmento inmutable de solo lectura', role: 'Modificador', subsystem: 'Memoria', osTag: 'IMMUTABLE_ROM' },
 ];
 
-export const PRIMITIVE_TOKENS: PrimitiveToken[] = BASE_TOKENS.map((base) => {
-  const color = derivePrimeColor(base.prime, 'golden', base.index - 1);
+const OPTIMIZED_P33_COLORS = getOptimizedP33Palette();
+
+export const PRIMITIVE_TOKENS: PrimitiveToken[] = BASE_TOKENS.map((base, idx) => {
+  const color = OPTIMIZED_P33_COLORS[idx];
   return {
     ...base,
     colorHex: color.colorHex,

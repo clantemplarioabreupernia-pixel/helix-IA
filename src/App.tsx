@@ -27,9 +27,10 @@ export default function App() {
         <button
           type="button"
           onClick={handleNewSession}
+          title="HELIX-00-33 — Máquina Virtual Simbólica Determinista (helix-symbolic-vm v1.6.0)"
           className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-400"
         >
-          HELIX
+          HELIX-00-33
         </button>
 
         <nav

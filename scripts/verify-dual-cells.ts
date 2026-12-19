@@ -38,6 +38,8 @@ import {
   encodeCube6FErasure8x6,
   reconstructCube6FFromErasures,
 } from '../src/utils/helixCube6F';
+import { runHelixFormalProofSuite } from '../src/utils/helixFormalVerifier';
+import { runBinaryTransportBenchmark } from '../src/utils/helixBinaryTransport';
 
 export type DualVerdict = 'PROVEN' | 'REFUTED' | 'UNKNOWN';
 
@@ -580,10 +582,14 @@ async function main(): Promise<void> {
         smt2: () =>
           `(set-logic QF_LIA)\n(declare-const n Int)\n(declare-const pairs Int)\n(assert (= n 33))\n(assert (= (* pairs 2) (* n (- n 1))))\n(assert (= pairs 528))\n(check-sat)`,
         checkPre: () => PRIMITIVE_TOKENS.length === 33,
-        checkPost: (_i, o) => o.ref.passed && o.audit.pairCount === 528,
+        checkPost: (_i, o) =>
+          o.ref.passed &&
+          o.audit.pairCount === 528 &&
+          o.audit.minDeltaE00 >= 5.0 &&
+          o.audit.pairsBelowDistinct5 === 0,
         metadata: {
           sourceFile: 'src/utils/primeColor.ts',
-          scopeNote: 'Medido: min ΔE00=0.7645 (p=103 vs p=137), mediana=45.8594, max=96.7003, 5 pares <2.0.',
+          scopeNote: 'Paleta P_33 optimizada max-min en CIELAB garantizando ΔE00 >= 5.0 en los 528 pares.',
         },
       },
       undefined,
@@ -624,6 +630,79 @@ async function main(): Promise<void> {
         metadata: {
           sourceFile: 'src/utils/helixCube6F.ts',
           scopeNote: 'Recuperación de borrados (erasures) demostrada exhaustivamente para C(6,2)=15 pares.',
+        },
+      },
+      undefined,
+    ),
+  );
+
+  // 15. Motor de verificación formal nativo autocontenido (QF_LRA + Farkas + Hoare + ACL)
+  reports.push(
+    verifyDual(
+      {
+        id: 'cell_native_formal_prover_farkas',
+        family: 'VERIFICACION_FORMAL_NATIVA',
+        theory: 'Fourier-Motzkin exacto sobre BigRat con certificados de Farkas verificados independientemente, Branch-and-Bound QF_LIA, Hoare inductivo y retículo ACL.',
+        pre: 'externalDependencies == "NONE"',
+        post: 'allProven && provenCount == 7 && todos los certificados Farkas verificados',
+        glyph: 'ᛉ',
+        prime: 47,
+        impl: () => {
+          const r = runHelixFormalProofSuite();
+          return {
+            engine: r.engine,
+            provenCount: r.provenCount,
+            totalObligations: r.totalObligations,
+            allProven: r.allProven,
+            suiteSha256: r.suiteSha256,
+          };
+        },
+        smt2: () =>
+          `(set-logic QF_LRA)\n(declare-const cap Int)\n(declare-const bytes Int)\n(assert (>= cap 1))\n(assert (<= cap 256))\n(assert (= bytes (* 28 cap)))\n(assert (<= bytes 7168))\n(check-sat)`,
+        checkPre: () => true,
+        checkPost: (_i, o) => o.allProven && o.provenCount === 7 && o.totalObligations === 7,
+        metadata: {
+          sourceFile: 'src/utils/helixFormalVerifier.ts',
+          scopeNote: 'Solucionador simbólico 100% autocontenido en TypeScript puro con certificados SHA-256.',
+        },
+      },
+      undefined,
+    ),
+  );
+
+  // 16. Transporte binario zero-overhead (shift33 + Drako-Quant Q16 + Frame WS RFC 6455 FNV-1a)
+  reports.push(
+    verifyDual(
+      {
+        id: 'cell_binary_transport_drako_ws',
+        family: 'TRANSPORTE_BINARIO_WS',
+        theory: 'Permutación shift33 + cuantización geométrica Drako-Quant Q16 (Delta-ZigZag-LEB128) + framing binario RFC 6455 con paridad FNV-1a 32-bit.',
+        pre: 'arena Pauli-SoA de 28 B/celda',
+        post: 'roundTripExact && tamperRejected && compressionRatio > 1.5 en modo DRAKO_QUANT_Q16',
+        glyph: 'ᛖ',
+        prime: 67,
+        impl: () => {
+          const rep = runBinaryTransportBenchmark([256]);
+          const drako = rep.entries.find((e) => e.mode === 'DRAKO_QUANT_Q16')!;
+          const lossless = rep.entries.find((e) => e.mode === 'EXACT_LOSSLESS')!;
+          return {
+            rawBytes: drako.rawSoABytes,
+            drakoWsBytes: drako.wsFrameBytes,
+            drakoRatio: drako.compressionRatio,
+            drakoExact: drako.roundTripExact,
+            losslessErr: lossless.maxAbsQuantErrorVsFloat32,
+            tamperRejected: drako.tamperRejected && lossless.tamperRejected,
+            fnv1aHex: drako.fnv1aHex,
+          };
+        },
+        smt2: () =>
+          `(set-logic QF_LIA)\n(declare-const cells Int)\n(declare-const raw Int)\n(assert (= cells 256))\n(assert (= raw (* cells 28)))\n(assert (= raw 7168))\n(check-sat)`,
+        checkPre: () => true,
+        checkPost: (_i, o) =>
+          o.drakoExact && o.tamperRejected && o.drakoRatio > 1.5 && o.losslessErr === 0,
+        metadata: {
+          sourceFile: 'src/utils/helixBinaryTransport.ts',
+          scopeNote: 'Incluye modo EXACT_LOSSLESS (error 0 sobre Float32 arbitrario) y modo DRAKO_QUANT_Q16.',
         },
       },
       undefined,

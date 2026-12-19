@@ -364,3 +364,120 @@ export function auditP33PaletteCiede2000(
   };
 }
 
+// ============================================================================
+// Optimización Perceptual Determinista Max-Min en CIELAB para P₃₃ (ΔE00 >= 5.0)
+// ============================================================================
+
+function rgbToHslSpec(rgb: readonly [number, number, number]): PrimeColorSpec {
+  const r = rgb[0] / 255;
+  const g = rgb[1] / 255;
+  const b = rgb[2] / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  const l = (max + min) / 2;
+
+  let h = 0;
+  let s = 0;
+  if (delta !== 0) {
+    s = delta / (1 - Math.abs(2 * l - 1));
+    if (max === r) h = 60 * (((g - b) / delta) % 6);
+    else if (max === g) h = 60 * ((b - r) / delta + 2);
+    else h = 60 * ((r - g) / delta + 4);
+  }
+  const toHex = (v: number) => v.toString(16).padStart(2, '0').toUpperCase();
+  return {
+    hueDeg: Number(normalizeHue(h).toFixed(2)),
+    saturationPct: Math.round(s * 100),
+    lightnessPct: Math.round(l * 100),
+    rgb: [rgb[0], rgb[1], rgb[2]],
+    colorHex: `#${toHex(rgb[0])}${toHex(rgb[1])}${toHex(rgb[2])}`,
+  };
+}
+
+interface LabCandidate {
+  readonly rgb: [number, number, number];
+  readonly hex: string;
+  readonly lab: LabColor;
+}
+
+/**
+ * Construye de forma 100% determinista una paleta de `count` colores sRGB (por defecto 33)
+ * maximizando la distancia mínima CIEDE2000 (muestreo farthest-point max-min en espacio CIELAB)
+ * dentro de una banda legible de luminosidad (L* ∈ [18, 86]) y croma diferenciable.
+ */
+export function computeOptimizedP33Palette(count = 33): PrimeColorSpec[] {
+  const candidates: LabCandidate[] = [];
+  const levels = [0, 28, 56, 84, 112, 140, 168, 196, 224, 255];
+
+  for (const r of levels) {
+    for (const g of levels) {
+      for (const b of levels) {
+        const lab = rgbToLab([r, g, b]);
+        if (lab.L < 18 || lab.L > 86) continue;
+        const toHex = (v: number) => v.toString(16).padStart(2, '0').toUpperCase();
+        candidates.push({
+          rgb: [r, g, b],
+          hex: `#${toHex(r)}${toHex(g)}${toHex(b)}`,
+          lab,
+        });
+      }
+    }
+  }
+
+  // Semilla determinista: candidato más cercano al azul cobalto canónico (L*=40, a*=14, b*=-50)
+  const seedTarget: LabColor = { L: 40, a: 14, b: -50 };
+  let firstIdx = 0;
+  let bestSeedDist = Infinity;
+  for (let i = 0; i < candidates.length; i++) {
+    const d = deltaE2000(candidates[i].lab, seedTarget);
+    if (d < bestSeedDist) {
+      bestSeedDist = d;
+      firstIdx = i;
+    }
+  }
+
+  const chosenIndices: number[] = [firstIdx];
+  const used = new Uint8Array(candidates.length);
+  used[firstIdx] = 1;
+  const minDistToChosen = new Float64Array(candidates.length);
+  for (let i = 0; i < candidates.length; i++) {
+    minDistToChosen[i] = used[i]
+      ? -1
+      : deltaE2000(candidates[i].lab, candidates[firstIdx].lab);
+  }
+
+  while (chosenIndices.length < count && chosenIndices.length < candidates.length) {
+    let bestIdx = -1;
+    let bestDist = -1;
+    for (let i = 0; i < candidates.length; i++) {
+      if (used[i]) continue;
+      if (minDistToChosen[i] > bestDist) {
+        bestDist = minDistToChosen[i];
+        bestIdx = i;
+      }
+    }
+    if (bestIdx < 0) break;
+    used[bestIdx] = 1;
+    chosenIndices.push(bestIdx);
+    const chosenLab = candidates[bestIdx].lab;
+    for (let i = 0; i < candidates.length; i++) {
+      if (used[i]) continue;
+      const d = deltaE2000(candidates[i].lab, chosenLab);
+      if (d < minDistToChosen[i]) minDistToChosen[i] = d;
+    }
+  }
+
+  return chosenIndices.map((idx) => rgbToHslSpec(candidates[idx].rgb));
+}
+
+let cachedOptimizedP33Palette: PrimeColorSpec[] | null = null;
+
+export function getOptimizedP33Palette(): readonly PrimeColorSpec[] {
+  if (!cachedOptimizedP33Palette) {
+    cachedOptimizedP33Palette = computeOptimizedP33Palette(33);
+  }
+  return cachedOptimizedP33Palette;
+}
+
+

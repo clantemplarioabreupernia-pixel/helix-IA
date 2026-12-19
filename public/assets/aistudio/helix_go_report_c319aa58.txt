@@ -1,0 +1,300 @@
+=== HELIX-IA & GO VERIFICATION REPORT ===
+Fecha: 2026-12-18 20:36:12
+Repo: C:\Users\clant\helix-IA
+--- [1/4] verify-ci.ts ---
+=== HELIX Reproducible CI Verification ===
+[OK] JSON artifacts parsed cleanly without UTF-8 BOM.
+[TESTS] 76/76 passed.
+[Q16_PARITY] {"steps":256,"finalPosQ16":-27864,"finalVelQ16":31816,"fnv1aDigestHex":"0x5af557af"}
+[OMEGA_UNIFY_PARITY] {"steps":128,"finalXQ16":10113,"finalYQ16":-23051,"finalZQ16":158632,"xFloat":0.154312,"yFloat":-0.35173,"zFloat":2.420532,"normSqFloat":6.006503,"fnv1aDigestHex":"0x0e45f123"}
+[GRAND_UNIFICATION_23_TO_1] {"lawsCount":23,"pairwise":253,"hierarchical":252,"totalFusions":505,"remainingPairs":0,"singleColorHex":"#1A8DD1","singleColorRgb":[26,141,209],"wavelengthNm":584.28,"singleFreqHz":439.83,"singleNote":"A4","singleReaction":"Atracci├│n Geod├®sica Fase-Bloqueada (ConservativoÔÇôDisipativa)","detF":1.435696,"commutatorResidueMean":14.448241,"lagrangianExactFraction":"43225611091/86625000000","lagrangianExactDecimal":"0.498996953431457431","denominatorInP33":true,"kaluzaPhaseRad":3.120831,"strongestPair":{"lawA":"├üngulo ├üureo y Esfera Fibonacci S┬▓","lawB":"Guarda SMT-Typestate + Certificado Merkle","commutatorNorm":8.276306,"interactionLagrangianDecimal":"0.675505050505"},"findings":["1. Desaparici├│n de la contradicci├│n Conservativo vs Disipativo (M├®todos 1ÔÇô5): al sumar las 23 leyes con multiplicadores ╬╗=810736523437/2772000000000, ni la disipaci├│n N├®mesis apaga la onda a 0 ni la energ├¡a cin├®tica diverge; convergen a un ciclo l├¡mite estacionario ├║nico (ATRACTOR_GEODESICO_AUTO_REGULADO, ||s||┬▓_Q16=6.006503).","2. El residuo no conmutativo [H_i, H_j] Ôëá 0 act├║a como motor geom├®trico: el mayor acoplamiento ocurri├│ entre \"├üngulo ├üureo y Esfera Fibonacci S┬▓\" y \"Guarda SMT-Typestate + Certificado Merkle\" (||[A,B]||=8.276306).","3. Colapso de ley ├║nica proyectado sobre el alfabeto completo PÔéâÔéâ: el atractor unificado genera el color s├¡ntese #1A8DD1 (202.32┬░, ╬╗_eff=584.28 nm) y tono portador A4 (439.83 Hz) acoplado biyectivamente a los 33 primos, 33 colores, 33 frecuencias, 33 fonemas, 33 notas musicales y 33 im├ígenes espectrales.","4. Cierre exacto en PÔéâÔéâ + Q16.16: tras 505 fusiones (253 pares + 252 ├írbol) y Puente Total ╬®_TOTAL de 33 leyes (560 fusiones ÔåÆ ÔäÆ_TOTAL=0.428080869203627244953594), el denominador se mantiene 100% factorizable en PÔéâÔéâ con paridad Q16.16 0x0e45f123.","5. Unificaci├│n extendida M├®todos 6ÔÇô10 verificada: Multivector Clifford Cl(3,0) ||M||=0.344559 | Dual Fourier-Mellin error Parseval=0 (pico en p=2) | Homotop├¡a pÔêê[0,1] residual m├íx=1.11e-16 sin bifurcaciones singulares | Splitting Trotter-Suzuki 64 pasos deriva unitaria=0 | Triple Espectral de Connes Tr=26.362366 y d(p=2,p=137)=7.042457."]}
+[METHODS_6_TO_10] {"method6Clifford":{"scalarGrade0":0.021739,"vectorGrade1":[-0.058769,0.168153,0.066917],"bivectorGrade2":[0.249969,0.049287,0.118147],"pseudoscalarGrade3":-0.056295,"vectorNorm":0.190282,"bivectorNorm":0.280842,"totalMultivectorNorm":0.344559,"singleCliffordEquation":"(Ôêç + H_╬® + Ôêé_t eÔéÇ) M_╬® = J_P33  [M_╬® Ôêê Cl(3,0)]"},"method7FourierMellin":{"spectralModesCount":33,"parsevalConservationError":0,"dualPeakPrimeP33":2,"dualPeakMagnitude":4.102048,"dualAmplitudes33":[4.102048,0.226076,0.841824,0.244736,0.170123,0.185265,0.192754,0.230815,0.354993,0.064582,0.030845,0.103974,0.2897,0.028821,0.058835,0.151037,0.054559,0.054559,0.151037,0.058835,0.028821,0.2897,0.103974,0.030845,0.064582,0.354993,0.230815,0.192754,0.185265,0.170123,0.244736,0.841824,0.226076],"inverseReconstructionL2Error":0},"method8Homotopy":{"stepsCount":11,"samples":[{"p":0,"uSolution":0.985765,"residual":0,"jacobian":2.065199},{"p":0.1,"uSolution":0.943322,"residual":2.776e-17,"jacobian":1.87605},{"p":0.2,"uSolution":0.898122,"residual":5.551e-17,"jacobian":1.715285},{"p":0.3,"uSolution":0.851027,"residual":1.11e-16,"jacobian":1.589055},{"p":0.4,"uSolution":0.80342,"residual":2.776e-17,"jacobian":1.502975},{"p":0.5,"uSolution":0.757059,"residual":0,"jacobian":1.460605},{"p":0.6,"uSolution":0.713688,"residual":2.776e-17,"jacobian":1.462111},{"p":0.7,"uSolution":0.674593,"residual":4.163e-17,"jacobian":1.504048},{"p":0.8,"uSolution":0.640361,"residual":1.388e-17,"jacobian":1.58049},{"p":0.9,"uSolution":0.610952,"residual":9.021e-17,"jacobian":1.684711},{"p":1,"uSolution":0.585928,"residual":1.11e-16,"jacobian":1.810477}],"maxResidual":1.11e-16,"minJacobianAbs":1.460605,"continuousBridgeNoSingularity":true},"method9TrotterSuzuki":{"steps":64,"deltaT":0.015625,"commutatorABNorm":0.713292,"strangErrorBound":0.000002721,"finalStateNorm":1,"unitaryDrift":0},"method10ConnesNcg":{"hilbertDimension":33,"diracMinEigenvalue":0.813964,"diracMaxEigenvalue":4.947829,"spectralActionTrace":26.362366,"connesSpectralDistanceP2ToP137":7.042457,"noncommutativeCurvatureResidue":-0.20114,"diracEigenvalues33":[0.813964,1.167136,1.606889,1.872988,2.274584,2.425042,2.715052,2.880405,3.143136,3.44452,3.55963,3.750547,3.828922,3.82066,3.837422,3.888868,3.94973,3.971708,4.092307,4.207873,4.308252,4.454963,4.548643,4.627154,4.683983,4.665201,4.611893,4.583335,4.559722,4.589701,4.738173,4.829909,4.947829]}}
+[P33_BIJECTION_COUNTS] {"totalCount":33,"uniqueNumbers":33,"uniquePrimes":33,"uniqueColors":33,"uniqueFrequencies":33,"uniquePhonemes":33,"mappedMusicalNotes":33,"distinctChromaticNoteNames":12,"bijectionComplete":true}
+no se encontr´┐¢ Python; ejecutar sin argumentos para instalar desde el Microsoft Store o deshabilitar este acceso directo desde Configuraci´┐¢n > Aplicaciones > Configuraci´┐¢n avanzada de aplicaciones > Alias de ejecuci´┐¢n de aplicaciones.
+node:internal/errors:985
+  const err = new Error(message);
+              ^
+
+Error: Command failed: python3 C:\Users\clant\AppData\Local\Temp\helix-parity-Fe02Xm\helix_q16.py
+no se encontr´┐¢ Python; ejecutar sin argumentos para instalar desde el Microsoft Store o deshabilitar este acceso directo desde Configuraci´┐¢n > Aplicaciones > Configuraci´┐¢n avanzada de aplicaciones > Alias de ejecuci´┐¢n de aplicaciones.
+
+
+    at genericNodeError (node:internal/errors:985:15)
+    at wrappedFn (node:internal/errors:539:14)
+    at checkExecSyncError (node:child_process:925:11)
+    at execFileSync (node:child_process:961:15)
+    at main (C:\Users\clant\helix-IA\scripts\verify-ci.ts:126:21)
+    at <anonymous> (C:\Users\clant\helix-IA\scripts\verify-ci.ts:164:1)
+    at ModuleJob.run (node:internal/modules/esm/module_job:430:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:661:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5) {
+  status: 9009,
+  signal: null,
+  output: [
+    null,
+    '',
+    'no se encontr´┐¢ Python; ejecutar sin argumentos para instalar desde el Microsoft Store o deshabilitar este acceso directo desde Configuraci´┐¢n > Aplicaciones > Configuraci´┐¢n avanzada de aplicaciones > Alias de ejecuci´┐¢n de aplicaciones.\r\n'
+  ],
+  pid: 11528,
+  stdout: '',
+  stderr: 'no se encontr´┐¢ Python; ejecutar sin argumentos para instalar desde el Microsoft Store o deshabilitar este acceso directo desde Configuraci´┐¢n > Aplicaciones > Configuraci´┐¢n avanzada de aplicaciones > Alias de ejecuci´┐¢n de aplicaciones.\r\n'
+}
+
+Node.js v24.14.1
+--- [2/4] verify-dual-cells.ts ---
+=== HELIX Dual Verification (L: SMT-LIB2 | R: Runtime) ===
+{
+  "totalCells": 14,
+  "proven": 14,
+  "refuted": 0,
+  "unknown": 0,
+  "reports": [
+    {
+      "id": "cell_p33_bijection",
+      "family": "LEXICO_P33",
+      "glyph": "ßÜá",
+      "prime": 2,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/data/runes.ts | {\"total\":33,\"primes\":33,\"glyphs\":33,\"phonemes\":33,\"freqs\":33,\"colors\":33,\"minPrime\":2,\"maxPrime\":137}",
+      "evidenceSha256": "ca4690f46e38aa21ec2758ca37d31bcb953fd8cc12367d5ab3902305ae0ba256"
+    },
+    {
+      "id": "cell_godel_positional_signature",
+      "family": "CODIFICACION_GODEL",
+      "glyph": "ßÜó",
+      "prime": 3,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/utils/godel.ts + src/utils/helixEngine.ts | {\"sameGodel\":true,\"godel\":\"6\",\"sigA\":\"0x04CDEF07B207C5C9\",\"sigB\":\"0x04D55407B211733F\"}",
+      "evidenceSha256": "cc304c2b4d86fdcd54fa7d01c767f8c0ddf92af514bedcaa545e87011bd3dd45"
+    },
+    {
+      "id": "cell_q16_oscillator_parity",
+      "family": "ARITMETICA_Q16_16",
+      "glyph": "ßÜª",
+      "prime": 5,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/utils/helixFixedPoint.ts | {\"steps\":256,\"finalPosQ16\":-27864,\"finalVelQ16\":31816,\"fnv1aDigestHex\":\"0x5af557af\"}",
+      "evidenceSha256": "7681947679612dde5ec6370a380e136ab5cc366085751364f3c332c9db175fea"
+    },
+    {
+      "id": "cell_omega_q16_parity",
+      "family": "ARITMETICA_Q16_16",
+      "glyph": "ßÜ®",
+      "prime": 7,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/utils/helixFixedPoint.ts | {\"steps\":128,\"finalXQ16\":10113,\"finalYQ16\":-23051,\"finalZQ16\":158632,\"xFloat\":0.154312,\"yFloat\":-0.35173,\"zFlo",
+      "evidenceSha256": "14a39e4c27516d8acfb300698b0aa6cb50c2d9e0bf53b53a0ebb63f93e33b9c6"
+    },
+    {
+      "id": "cell_z4_qpsk132_roundtrip",
+      "family": "CODIFICACION_BITWISE",
+      "glyph": "ßÜ▒",
+      "prime": 11,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/utils/helixSignal.ts | {\"byteLength\":17,\"symbolCount\":66,\"exactIdx\":true,\"exactCh\":true}",
+      "evidenceSha256": "0cf0cb85464485cd358c42f74014dfb5df9c788a3c97f1b3d471bc08ea4e1477"
+    },
+    {
+      "id": "cell_soa_28b_stride",
+      "family": "MEMORIA_ZERO_GC",
+      "glyph": "ßÜÀ",
+      "prime": 17,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/utils/helixSignal.ts | {\"capacity\":64,\"strideBytes\":28,\"byteLength\":1792}",
+      "evidenceSha256": "39e5e8b64576c0c849ae276a97781d2045322ade905381a3c1faf9bafcd89208"
+    },
+    {
+      "id": "cell_cube6f_mirror_dual",
+      "family": "TOPOLOGIA_CUBICA",
+      "glyph": "ßøƒ",
+      "prime": 89,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/utils/helixCube6F.ts | {\"packedBytes\":25,\"qpsk99\":99,\"destructive\":0,\"cidLen\":64}",
+      "evidenceSha256": "b4094e171f4378646f9d94a6777b1d2dfe053e6724aba0f3a736625c6cc8ef74"
+    },
+    {
+      "id": "cell_nanocell_optical_filter",
+      "family": "NANO_ABSTRACCION_SOFTWARE",
+      "glyph": "ßøÑ",
+      "prime": 137,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/utils/helixNanoEngine.ts | {\"nullAccepted\":false,\"amberAccepted\":false,\"blueAccepted\":true,\"absorbedNullZ4Count\":14,\"absorbedSpectralCoun",
+      "evidenceSha256": "efd5e22f3ddf257a336721370ad276a0be593c11f12de0c8238ecd96db07a373"
+    },
+    {
+      "id": "cell_prime_golden_hue",
+      "family": "OPTICA_DISCRETA",
+      "glyph": "ßøï",
+      "prime": 53,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/utils/primeColor.ts | {\"hueDeg\":118.56,\"saturationPct\":72,\"lightnessPct\":41,\"rgb\":[33,180,29],\"colorHex\":\"#21B41D\"}",
+      "evidenceSha256": "fc4e13e483e4d5aed9aee067edbe55efba79187ae3e69a50f3126488e6677601"
+    },
+    {
+      "id": "cell_shift33_lossless_codec",
+      "family": "COMPRESION_I10",
+      "glyph": "ßø£",
+      "prime": 79,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/utils/helixShift33.ts | {\"symbols\":1089,\"rawBytes\":1089,\"compressedBytes\":266,\"ratio\":4.094,\"exact\":true}",
+      "evidenceSha256": "ec6fff6a55ca004b298d6b165b7427f50115cb9780c06b78b42e853a9e58a9a8"
+    },
+    {
+      "id": "cell_decimal_exact_1e18",
+      "family": "DECIMAL_EXACTO",
+      "glyph": "ßÜ╣",
+      "prime": 19,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/utils/helixDecimalExact.ts | {\"addExactStr\":\"0.3\",\"mulExactStr\":\"121932.631112635269\",\"divExactStr\":\"0.333333333333333333\",\"fromQ16PosStr\":",
+      "evidenceSha256": "8327cd64dfc041ff424c78e3c99e4a0991b508f6c641536de06640a760a34e6b"
+    },
+    {
+      "id": "cell_crypto_real_pqc_i11",
+      "family": "CRIPTOGRAFIA_I11",
+      "glyph": "ßøê",
+      "prime": 43,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/utils/helixCryptoReal.ts | {\"pqcVerified\":true,\"mlDsa65Ok\":true,\"mlKem768Ok\":true,\"ed25519RfcOk\":true,\"nizkOk\":true,\"signatureBytes\":3309",
+      "evidenceSha256": "3fc6207ffd460099f8056d54913dbacdc42e343c3b11c7c153d3f5bcfeedbc8f"
+    },
+    {
+      "id": "cell_ciede2000_p33_i12",
+      "family": "OPTICA_I12",
+      "glyph": "ßøï",
+      "prime": 53,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/utils/primeColor.ts | {\"ref\":{\"computed\":2.0425,\"expected\":2.0425,\"absError\":0.00004,\"passed\":true},\"audit\":{\"totalColors\":33,\"pairC",
+      "evidenceSha256": "195d40a8ece6c65c5e8f1db6db0d908301997ff6ffa1be72667735bec8033f98"
+    },
+    {
+      "id": "cell_cube6f_rs86_erasure_i8",
+      "family": "TOPOLOGIA_CUBICA_I8",
+      "glyph": "ßÜ½",
+      "prime": 101,
+      "smtStatus": "SAT",
+      "preOk": true,
+      "postOk": true,
+      "verdict": "PROVEN",
+      "evidenceSummary": "src/utils/helixCube6F.ts | {\"pairsOk\":15,\"totalBytes\":80,\"overheadPct\":33.33}",
+      "evidenceSha256": "4fe962e02cae02d35b6a711e438e84efdb7bf92d82ee67d3c4bd29e408639caa"
+    }
+  ]
+}
+--- [3/4] verify-extended-benchmarks.ts ---
+node:internal/child_process:1119
+    result.error = new ErrnoException(result.error, 'spawnSync ' + options.file);
+                   ^
+
+<ref *1> Error: spawnSync gcc ENOENT
+    at Object.spawnSync (node:internal/child_process:1119:20)
+    at spawnSync (node:child_process:911:24)
+    at execFileSync (node:child_process:954:15)
+    at verifyDecimalExactCrossRuntime (C:\Users\clant\helix-IA\scripts\verify-extended-benchmarks.ts:65:5)
+    at main (C:\Users\clant\helix-IA\scripts\verify-extended-benchmarks.ts:291:25)
+    at <anonymous> (C:\Users\clant\helix-IA\scripts\verify-extended-benchmarks.ts:315:1)
+    at ModuleJob.run (node:internal/modules/esm/module_job:430:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:661:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'spawnSync gcc',
+  path: 'gcc',
+  spawnargs: [
+    '-O2',
+    '-std=c99',
+    'C:\\Users\\clant\\AppData\\Local\\Temp\\helix-dec-kvv7II\\helix_dec.c',
+    '-o',
+    'C:\\Users\\clant\\AppData\\Local\\Temp\\helix-dec-kvv7II\\helix_dec'
+  ],
+  error: [Circular *1],
+  status: null,
+  signal: null,
+  output: null,
+  pid: 0,
+  stdout: undefined,
+  stderr: undefined
+}
+
+Node.js v24.14.1
+--- [4/4] GO VERIFICATION ---
+go version go1.26.1 windows/amd64
+=== HELIX Reproducible CI Verification ===
+[OK] JSON artifacts parsed cleanly without UTF-8 BOM.
+[TESTS] 76/76 passed.
+[Q16_PARITY] {"steps":256,"finalPosQ16":-27864,"finalVelQ16":31816,"fnv1aDigestHex":"0x5af557af"}
+[OMEGA_UNIFY_PARITY] {"steps":128,"finalXQ16":10113,"finalYQ16":-23051,"finalZQ16":158632,"xFloat":0.154312,"yFloat":-0.35173,"zFloat":2.420532,"normSqFloat":6.006503,"fnv1aDigestHex":"0x0e45f123"}
+[GRAND_UNIFICATION_23_TO_1] {"lawsCount":23,"pairwise":253,"hierarchical":252,"totalFusions":505,"remainingPairs":0,"singleColorHex":"#1A8DD1","singleColorRgb":[26,141,209],"wavelengthNm":584.28,"singleFreqHz":439.83,"singleNote":"A4","singleReaction":"Atracci├│n Geod├®sica Fase-Bloqueada (ConservativoÔÇôDisipativa)","detF":1.435696,"commutatorResidueMean":14.448241,"lagrangianExactFraction":"43225611091/86625000000","lagrangianExactDecimal":"0.498996953431457431","denominatorInP33":true,"kaluzaPhaseRad":3.120831,"strongestPair":{"lawA":"├üngulo ├üureo y Esfera Fibonacci S┬▓","lawB":"Guarda SMT-Typestate + Certificado Merkle","commutatorNorm":8.276306,"interactionLagrangianDecimal":"0.675505050505"},"findings":["1. Desaparici├│n de la contradicci├│n Conservativo vs Disipativo (M├®todos 1ÔÇô5): al sumar las 23 leyes con multiplicadores ╬╗=810736523437/2772000000000, ni la disipaci├│n N├®mesis apaga la onda a 0 ni la energ├¡a cin├®tica diverge; convergen a un ciclo l├¡mite estacionario ├║nico (ATRACTOR_GEODESICO_AUTO_REGULADO, ||s||┬▓_Q16=6.006503).","2. El residuo no conmutativo [H_i, H_j] Ôëá 0 act├║a como motor geom├®trico: el mayor acoplamiento ocurri├│ entre \"├üngulo ├üureo y Esfera Fibonacci S┬▓\" y \"Guarda SMT-Typestate + Certificado Merkle\" (||[A,B]||=8.276306).","3. Colapso de ley ├║nica proyectado sobre el alfabeto completo PÔéâÔéâ: el atractor unificado genera el color s├¡ntese #1A8DD1 (202.32┬░, ╬╗_eff=584.28 nm) y tono portador A4 (439.83 Hz) acoplado biyectivamente a los 33 primos, 33 colores, 33 frecuencias, 33 fonemas, 33 notas musicales y 33 im├ígenes espectrales.","4. Cierre exacto en PÔéâÔéâ + Q16.16: tras 505 fusiones (253 pares + 252 ├írbol) y Puente Total ╬®_TOTAL de 33 leyes (560 fusiones ÔåÆ ÔäÆ_TOTAL=0.428080869203627244953594), el denominador se mantiene 100% factorizable en PÔéâÔéâ con paridad Q16.16 0x0e45f123.","5. Unificaci├│n extendida M├®todos 6ÔÇô10 verificada: Multivector Clifford Cl(3,0) ||M||=0.344559 | Dual Fourier-Mellin error Parseval=0 (pico en p=2) | Homotop├¡a pÔêê[0,1] residual m├íx=1.11e-16 sin bifurcaciones singulares | Splitting Trotter-Suzuki 64 pasos deriva unitaria=0 | Triple Espectral de Connes Tr=26.362366 y d(p=2,p=137)=7.042457."]}
+[METHODS_6_TO_10] {"method6Clifford":{"scalarGrade0":0.021739,"vectorGrade1":[-0.058769,0.168153,0.066917],"bivectorGrade2":[0.249969,0.049287,0.118147],"pseudoscalarGrade3":-0.056295,"vectorNorm":0.190282,"bivectorNorm":0.280842,"totalMultivectorNorm":0.344559,"singleCliffordEquation":"(Ôêç + H_╬® + Ôêé_t eÔéÇ) M_╬® = J_P33  [M_╬® Ôêê Cl(3,0)]"},"method7FourierMellin":{"spectralModesCount":33,"parsevalConservationError":0,"dualPeakPrimeP33":2,"dualPeakMagnitude":4.102048,"dualAmplitudes33":[4.102048,0.226076,0.841824,0.244736,0.170123,0.185265,0.192754,0.230815,0.354993,0.064582,0.030845,0.103974,0.2897,0.028821,0.058835,0.151037,0.054559,0.054559,0.151037,0.058835,0.028821,0.2897,0.103974,0.030845,0.064582,0.354993,0.230815,0.192754,0.185265,0.170123,0.244736,0.841824,0.226076],"inverseReconstructionL2Error":0},"method8Homotopy":{"stepsCount":11,"samples":[{"p":0,"uSolution":0.985765,"residual":0,"jacobian":2.065199},{"p":0.1,"uSolution":0.943322,"residual":2.776e-17,"jacobian":1.87605},{"p":0.2,"uSolution":0.898122,"residual":5.551e-17,"jacobian":1.715285},{"p":0.3,"uSolution":0.851027,"residual":1.11e-16,"jacobian":1.589055},{"p":0.4,"uSolution":0.80342,"residual":2.776e-17,"jacobian":1.502975},{"p":0.5,"uSolution":0.757059,"residual":0,"jacobian":1.460605},{"p":0.6,"uSolution":0.713688,"residual":2.776e-17,"jacobian":1.462111},{"p":0.7,"uSolution":0.674593,"residual":4.163e-17,"jacobian":1.504048},{"p":0.8,"uSolution":0.640361,"residual":1.388e-17,"jacobian":1.58049},{"p":0.9,"uSolution":0.610952,"residual":9.021e-17,"jacobian":1.684711},{"p":1,"uSolution":0.585928,"residual":1.11e-16,"jacobian":1.810477}],"maxResidual":1.11e-16,"minJacobianAbs":1.460605,"continuousBridgeNoSingularity":true},"method9TrotterSuzuki":{"steps":64,"deltaT":0.015625,"commutatorABNorm":0.713292,"strangErrorBound":0.000002721,"finalStateNorm":1,"unitaryDrift":0},"method10ConnesNcg":{"hilbertDimension":33,"diracMinEigenvalue":0.813964,"diracMaxEigenvalue":4.947829,"spectralActionTrace":26.362366,"connesSpectralDistanceP2ToP137":7.042457,"noncommutativeCurvatureResidue":-0.20114,"diracEigenvalues33":[0.813964,1.167136,1.606889,1.872988,2.274584,2.425042,2.715052,2.880405,3.143136,3.44452,3.55963,3.750547,3.828922,3.82066,3.837422,3.888868,3.94973,3.971708,4.092307,4.207873,4.308252,4.454963,4.548643,4.627154,4.683983,4.665201,4.611893,4.583335,4.559722,4.589701,4.738173,4.829909,4.947829]}}
+[P33_BIJECTION_COUNTS] {"totalCount":33,"uniqueNumbers":33,"uniquePrimes":33,"uniqueColors":33,"uniqueFrequencies":33,"uniquePhonemes":33,"mappedMusicalNotes":33,"distinctChromaticNoteNames":12,"bijectionComplete":true}
+no se encontr´┐¢ Python; ejecutar sin argumentos para instalar desde el Microsoft Store o deshabilitar este acceso directo desde Configuraci´┐¢n > Aplicaciones > Configuraci´┐¢n avanzada de aplicaciones > Alias de ejecuci´┐¢n de aplicaciones.
+node:internal/errors:985
+  const err = new Error(message);
+              ^
+
+Error: Command failed: python3 C:\Users\clant\AppData\Local\Temp\helix-parity-tHmAUy\helix_q16.py
+no se encontr´┐¢ Python; ejecutar sin argumentos para instalar desde el Microsoft Store o deshabilitar este acceso directo desde Configuraci´┐¢n > Aplicaciones > Configuraci´┐¢n avanzada de aplicaciones > Alias de ejecuci´┐¢n de aplicaciones.
+
+
+    at genericNodeError (node:internal/errors:985:15)
+    at wrappedFn (node:internal/errors:539:14)
+    at checkExecSyncError (node:child_process:925:11)
+    at execFileSync (node:child_process:961:15)
+    at main (C:\Users\clant\helix-IA\scripts\verify-ci.ts:126:21)
+    at <anonymous> (C:\Users\clant\helix-IA\scripts\verify-ci.ts:164:1)
+    at ModuleJob.run (node:internal/modules/esm/module_job:430:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:661:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5) {
+  status: 9009,
+  signal: null,
+  output: [
+    null,
+    '',
+    'no se encontr´┐¢ Python; ejecutar sin argumentos para instalar desde el Microsoft Store o deshabilitar este acceso directo desde Configuraci´┐¢n > Aplicaciones > Configuraci´┐¢n avanzada de aplicaciones > Alias de ejecuci´┐¢n de aplicaciones.\r\n'
+  ],
+  pid: 12136,
+  stdout: '',
+  stderr: 'no se encontr´┐¢ Python; ejecutar sin argumentos para instalar desde el Microsoft Store o deshabilitar este acceso directo desde Configuraci´┐¢n > Aplicaciones > Configuraci´┐¢n avanzada de aplicaciones > Alias de ejecuci´┐¢n de aplicaciones.\r\n'
+}
+
+Node.js v24.14.1
+=== SHA-256 ===
+5d4f5896561ccda7dfa45935254c6d84d2a253a14745f2a29bd88e89cbbb4bbd

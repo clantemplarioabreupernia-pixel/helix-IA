@@ -354,7 +354,9 @@ function buildPhysicsGo(): string {
 import (
 \t"crypto/rand"
 \t"encoding/binary"
+\t"fmt"
 \t"math"
+\t"math/big"
 \t"math/cmplx"
 \t"unsafe"
 )
@@ -583,6 +585,179 @@ func StepDeterministicQ16System(steps int) (int32, int32, uint32) {
 \t\tdigest = fnv1aUpdateInt32(digest, vel)
 \t}
 \treturn pos, vel, digest
+}
+
+// StepUnifiedOmegaQ16 ejecuta el integrador Q16.16 bit-exacto del atractor Ω_23 -> Ω_1 (paridad TS/C99/Python/Go).
+func StepUnifiedOmegaQ16(steps int) (int32, int32, int32, uint32) {
+\tx := int32(65536)
+\ty := int32(0)
+\tz := int32(32768)
+\tdigest := uint32(0x811c9dc5)
+\tif steps < 1 {
+\t\tsteps = 1
+\t} else if steps > 4096 {
+\t\tsteps = 4096
+\t}
+\tq16Mul := func(a, b int32) int32 {
+\t\treturn int32((int64(a) * int64(b)) >> 16)
+\t}
+\tfor i := 0; i < steps; i++ {
+\t\tforce := -q16Mul(65536, x) + q16Mul(8192, z)
+\t\tyNextRaw := y + q16Mul(force, 1048)
+\t\ty = q16Mul(yNextRaw, 64880)
+\t\tx = x + q16Mul(y, 1048)
+\t\tz = q16Mul(z, 65472) + q16Mul(1048, x-y)
+\t\tdigest = fnv1aUpdateInt32(digest, x)
+\t\tdigest = fnv1aUpdateInt32(digest, y)
+\t\tdigest = fnv1aUpdateInt32(digest, z)
+\t}
+\treturn x, y, z, digest
+}
+
+func divHalfEvenBig(num, den *big.Int) *big.Int {
+\tif den.Sign() == 0 {
+\t\tpanic("DecimalExact: division por cero")
+\t}
+\tsameSign := (num.Sign() >= 0) == (den.Sign() >= 0)
+\tabsNum := new(big.Int).Abs(num)
+\tabsDen := new(big.Int).Abs(den)
+\tq, r := new(big.Int).QuoRem(absNum, absDen, new(big.Int))
+\tif r.Sign() != 0 {
+\t\ttwiceR := new(big.Int).Lsh(r, 1)
+\t\tcmp := twiceR.Cmp(absDen)
+\t\tif cmp > 0 || (cmp == 0 && q.Bit(0) == 1) {
+\t\t\tq.Add(q, big.NewInt(1))
+\t\t}
+\t}
+\tif !sameSign && q.Sign() != 0 {
+\t\tq.Neg(q)
+\t}
+\treturn q
+}
+
+// RunDecimalParityVector reproduce el vector canónico DecimalExact (escala 10^18, HALF_EVEN, cero IEEE-754) con math/big.
+func RunDecimalParityVector() (string, string, string, string, int32, uint64) {
+\tdecScale := big.NewInt(1000000000000000000)
+\tq16Scale := big.NewInt(65536)
+\ta := big.NewInt(100000000000000000)
+\tb := big.NewInt(200000000000000000)
+\tsum := new(big.Int).Add(a, b)
+\tscale12 := big.NewInt(1000000000000)
+\tx := new(big.Int).Mul(big.NewInt(123456789), scale12)
+\ty := new(big.Int).Mul(big.NewInt(987654321), scale12)
+\tmul := divHalfEvenBig(new(big.Int).Mul(x, y), decScale)
+\tdiv := divHalfEvenBig(new(big.Int).Mul(decScale, decScale), new(big.Int).Mul(big.NewInt(3), decScale))
+\tposDec := divHalfEvenBig(new(big.Int).Mul(big.NewInt(-27864), decScale), q16Scale)
+\tposRtBig := divHalfEvenBig(new(big.Int).Mul(posDec, q16Scale), decScale)
+\tposRt := int32(posRtBig.Int64())
+
+\tcanon := fmt.Sprintf("%s|%s|%s|%s|%d", sum.String(), mul.String(), div.String(), posDec.String(), posRt)
+\th := uint64(0xcbf29ce484222325)
+\tconst prime64 uint64 = 0x100000001b3
+\tfor i := 0; i < len(canon); i++ {
+\t\th ^= uint64(canon[i])
+\t\th *= prime64
+\t}
+\treturn sum.String(), mul.String(), div.String(), posDec.String(), posRt, h
+}
+
+// VerifyNativeBoundsRat valida en aritmética racional exacta (math/big.Rat) las cotas de arena Pauli-SoA y Q16.16.
+func VerifyNativeBoundsRat(capCells int64) bool {
+\tif capCells < 1 || capCells > 256 {
+\t\treturn false
+\t}
+\tbytesRat := new(big.Rat).Mul(big.NewRat(capCells, 1), big.NewRat(28, 1))
+\tmaxBytes := big.NewRat(7168, 1)
+\tif bytesRat.Cmp(maxBytes) > 0 {
+\t\treturn false
+\t}
+\tdt := big.NewRat(1048, 65536)
+\tdamp := big.NewRat(65280, 65536)
+\tbound := big.NewRat(131072, 1)
+\tvelAbsMax := new(big.Rat).Mul(damp, new(big.Rat).Add(bound, new(big.Rat).Mul(dt, bound)))
+\treturn velAbsMax.Cmp(big.NewRat(2147483647, 1)) <= 0
+}
+
+func fnv1a32Bytes(data []byte) uint32 {
+\th := uint32(0x811c9dc5)
+\tfor _, b := range data {
+\t\th ^= uint32(b)
+\t\th *= 0x01000193
+\t}
+\treturn h
+}
+
+// PackHelixWsFrame empaqueta un payload binario en un Frame WebSocket RFC 6455 (FIN=1, OPCODE=0x2) con paridad FNV-1a 32-bit.
+func PackHelixWsFrame(payload []byte, cellCount uint32) ([]byte, uint32) {
+\tfnv := fnv1a32Bytes(payload)
+\tenvLen := 16 + len(payload)
+\tenv := make([]byte, envLen)
+\tenv[0] = 0x48 // 'H'
+\tenv[1] = 0x58 // 'X'
+\tenv[2] = 0x01 // version
+\tenv[3] = 0x81 // DRAKO_QUANT_Q16 | SHIFT33
+\tbinary.BigEndian.PutUint32(env[4:8], cellCount)
+\tbinary.BigEndian.PutUint32(env[8:12], uint32(len(payload)))
+\tbinary.BigEndian.PutUint32(env[12:16], fnv)
+\tcopy(env[16:], payload)
+
+\tvar hdr []byte
+\tif envLen < 126 {
+\t\thdr = []byte{0x82, byte(envLen)}
+\t} else if envLen <= 0xffff {
+\t\thdr = make([]byte, 4)
+\t\thdr[0] = 0x82
+\t\thdr[1] = 126
+\t\tbinary.BigEndian.PutUint16(hdr[2:4], uint16(envLen))
+\t} else {
+\t\thdr = make([]byte, 10)
+\t\thdr[0] = 0x82
+\t\thdr[1] = 127
+\t\tbinary.BigEndian.PutUint64(hdr[2:10], uint64(envLen))
+\t}
+\tframe := make([]byte, len(hdr)+len(env))
+\tcopy(frame, hdr)
+\tcopy(frame[len(hdr):], env)
+\treturn frame, fnv
+}
+
+// UnpackHelixWsFrame valida opcode RFC 6455, magic HX, longitud y paridad FNV-1a 32-bit.
+func UnpackHelixWsFrame(frame []byte) ([]byte, uint32, bool) {
+\tif len(frame) < 18 || frame[0] != 0x82 {
+\t\treturn nil, 0, false
+\t}
+\tl := int(frame[1] & 0x7f)
+\tp := 2
+\tif l == 126 {
+\t\tif len(frame) < 4 {
+\t\t\treturn nil, 0, false
+\t\t}
+\t\tl = int(binary.BigEndian.Uint16(frame[2:4]))
+\t\tp = 4
+\t} else if l == 127 {
+\t\tif len(frame) < 10 {
+\t\t\treturn nil, 0, false
+\t\t}
+\t\tl = int(binary.BigEndian.Uint64(frame[2:10]))
+\t\tp = 10
+\t}
+\tif l < 16 || len(frame) < p+l {
+\t\treturn nil, 0, false
+\t}
+\tenv := frame[p : p+l]
+\tif env[0] != 0x48 || env[1] != 0x58 || env[2] != 0x01 {
+\t\treturn nil, 0, false
+\t}
+\tpayLen := int(binary.BigEndian.Uint32(env[8:12]))
+\texpFnv := binary.BigEndian.Uint32(env[12:16])
+\tif 16+payLen != l {
+\t\treturn nil, 0, false
+\t}
+\tpayload := env[16:]
+\tif fnv1a32Bytes(payload) != expFnv {
+\t\treturn nil, expFnv, false
+\t}
+\treturn payload, expFnv, true
 }
 
 // BlochState representa un estado puro cuántico |ψ⟩ = α|0⟩ + β|1⟩ en la esfera de Bloch.
@@ -2009,6 +2184,44 @@ func TestCrossRuntimeQ16Parity(t *testing.T) {
 \tpos, vel, digest := silicon.StepDeterministicQ16System(256)
 \tif pos != -27864 || vel != 31816 || digest != 0x5af557af {
 \t\tt.Fatalf("divergencia bit-a-bit Q16.16 frente a TS/WASM: pos=%d vel=%d digest=0x%08x", pos, vel, digest)
+\t}
+}
+
+func TestOmegaQ16Parity(t *testing.T) {
+\tx, y, z, digest := silicon.StepUnifiedOmegaQ16(128)
+\tif x != 10113 || y != -23051 || z != 158632 || digest != 0x0e45f123 {
+\t\tt.Fatalf("divergencia bit-a-bit OMEGA Q16.16 frente a TS/C99/Python: x=%d y=%d z=%d digest=0x%08x", x, y, z, digest)
+\t}
+}
+
+func TestDecimalExactParity(t *testing.T) {
+\tsum, mul, div, posDec, posRt, digest := silicon.RunDecimalParityVector()
+\tif sum != "300000000000000000" ||
+\t\tmul != "121932631112635269000000" ||
+\t\tdiv != "333333333333333333" ||
+\t\tposDec != "-425170898437500000" ||
+\t\tposRt != -27864 ||
+\t\tdigest != 0xb58335218f018ba5 {
+\t\tt.Fatalf("divergencia bit-a-bit DecimalExact frente a TS/C99/Python: sum=%s mul=%s div=%s posDec=%s posRt=%d digest=0x%016x", sum, mul, div, posDec, posRt, digest)
+\t}
+}
+
+func TestNativeFormalBoundsAndWsFrame(t *testing.T) {
+\tif !silicon.VerifyNativeBoundsRat(64) || !silicon.VerifyNativeBoundsRat(256) {
+\t\tt.Fatalf("VerifyNativeBoundsRat debio aceptar 64 y 256 celdas")
+\t}
+\tif silicon.VerifyNativeBoundsRat(0) || silicon.VerifyNativeBoundsRat(300) {
+\t\tt.Fatalf("VerifyNativeBoundsRat debio rechazar 0 y 300 celdas")
+\t}
+\tpayload := []byte{0x02, 0x03, 0x05, 0x07, 0x0b, 0x25, 0x89}
+\tframe, fnv := silicon.PackHelixWsFrame(payload, 64)
+\trec, gotFnv, ok := silicon.UnpackHelixWsFrame(frame)
+\tif !ok || gotFnv != fnv || len(rec) != len(payload) {
+\t\tt.Fatalf("round-trip WS_EMIT fallo: ok=%v gotFnv=0x%08x expFnv=0x%08x", ok, gotFnv, fnv)
+\t}
+\tframe[len(frame)-1] ^= 0x01
+\tif _, _, badOk := silicon.UnpackHelixWsFrame(frame); badOk {
+\t\tt.Fatalf("WS_EMIT debio rechazar frame corrupto (FNV-1a mismatch)")
 \t}
 }
 

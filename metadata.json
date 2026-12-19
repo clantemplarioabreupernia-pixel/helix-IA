@@ -1,5 +1,5 @@
 {
-  "name": " Lenguaje Simbólico  IA agente ",
+  "name": "HELIX-00-33 — Máquina Virtual Simbólica Determinista (helix-symbolic-vm v1.6.0)",
   "description": "Especificación técnica y banco de trabajo para el lenguaje simbólico Helix de 33 tokens: léxico de opcodes, sintaxis AST, codificación prima de Gödel y síntesis.",
   "requestFramePermissions": [],
   "majorCapabilities": [

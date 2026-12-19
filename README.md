@@ -1,6 +1,6 @@
-# HELIX — Verifiable Deterministic Procedural Multi-Target Language
+# HELIX-00-33 — Máquina Virtual Simbólica Determinista (`helix-symbolic-vm v1.6.0`)
 
-[![CI (TypeScript + Parity + Build)](https://img.shields.io/badge/CI-76%2F76_Tests_Passing-brightgreen.svg)](docs/github-actions-ci.yml)
+[![CI (TypeScript + Parity + Build)](https://img.shields.io/badge/CI-79%2F79_Tests_Passing-brightgreen.svg)](docs/github-actions-ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
 **HELIX** is a deterministic, statically verifiable procedural programming language that compiles from a compact 33-token intermediate representation (IR, **alfabeto $P_{33}$** using Futhark glyphs `ᚠ`..`ᛥ` mapped to primes `2..137`) with 6-layer bijective lexical encoding into **Zero-GC Go 1.22+**, **WebGL2 GPU interfaces (zero HTML/CSS)**, **WebAssembly (`.wat`)**, **Rust**, **C99**, **TypeScript**, **Python**, and **`SMT-LIBv2` (`QF_NRA`)** proof obligations—paired with grammar-constrained neural decoding.

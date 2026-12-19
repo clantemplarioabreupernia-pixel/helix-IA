@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,6 +32,8 @@ import {
   verifyCiede2000ReferenceVector,
 } from '../src/utils/primeColor';
 import { verifyHelixScriptWithNativeSmt } from '../src/utils/helixNativeSmt';
+import { runHelixFormalProofSuite } from '../src/utils/helixFormalVerifier';
+import { runBinaryTransportBenchmark } from '../src/utils/helixBinaryTransport';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -50,26 +52,58 @@ function percentile(sorted: number[], p: number): number {
   return Number(sorted[idx].toFixed(4));
 }
 
+function detectGcc(): boolean {
+  const res = spawnSync('gcc', ['--version'], { stdio: 'pipe' });
+  return !res.error && res.status === 0;
+}
+
+function detectPython3(): { cmd: string; prefixArgs: string[] } | null {
+  const candidates: Array<{ cmd: string; prefixArgs: string[] }> = [
+    { cmd: 'python3', prefixArgs: [] },
+    { cmd: 'python', prefixArgs: [] },
+    { cmd: 'py', prefixArgs: ['-3'] },
+  ];
+  for (const c of candidates) {
+    const res = spawnSync(c.cmd, [...c.prefixArgs, '--version'], { encoding: 'utf8', stdio: 'pipe' });
+    if (res.error || res.status !== 0) continue;
+    const ver = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
+    if (/^Python\s+3\./m.test(ver)) {
+      return c;
+    }
+  }
+  return null;
+}
+
 function verifyDecimalExactCrossRuntime() {
   const tsVec = runDecimalParityVector();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'helix-dec-'));
-  let c99Ok = false;
-  let pyOk = false;
+  const hasGcc = detectGcc();
+  const pyCmd = detectPython3();
+  let c99Ok: boolean | null = null;
+  let pyOk: boolean | null = null;
   let c99Out = '';
   let pyOut = '';
 
   try {
-    const cPath = path.join(tmpDir, 'helix_dec.c');
-    const binPath = path.join(tmpDir, 'helix_dec');
-    fs.writeFileSync(cPath, emitDecimalParityC99(), 'utf8');
-    execFileSync('gcc', ['-O2', '-std=c99', cPath, '-o', binPath], { stdio: 'pipe' });
-    c99Out = execFileSync(binPath, [], { encoding: 'utf8' }).trim();
-    c99Ok = c99Out.includes(`DEC_FNV1A=${tsVec.scaledDigestHex}`);
+    if (hasGcc) {
+      const cPath = path.join(tmpDir, 'helix_dec.c');
+      const binPath = path.join(tmpDir, 'helix_dec');
+      fs.writeFileSync(cPath, emitDecimalParityC99(), 'utf8');
+      execFileSync('gcc', ['-O2', '-std=c99', cPath, '-o', binPath], { stdio: 'pipe' });
+      c99Out = execFileSync(binPath, [], { encoding: 'utf8' }).trim();
+      c99Ok = c99Out.includes(`DEC_FNV1A=${tsVec.scaledDigestHex}`);
+    } else {
+      c99Out = 'SKIP: gcc not found in PATH';
+    }
 
-    const pyPath = path.join(tmpDir, 'helix_dec.py');
-    fs.writeFileSync(pyPath, emitDecimalParityPython(), 'utf8');
-    pyOut = execFileSync('python3', [pyPath], { encoding: 'utf8' }).trim();
-    pyOk = pyOut.includes(`DEC_FNV1A=${tsVec.scaledDigestHex}`);
+    if (pyCmd) {
+      const pyPath = path.join(tmpDir, 'helix_dec.py');
+      fs.writeFileSync(pyPath, emitDecimalParityPython(), 'utf8');
+      pyOut = execFileSync(pyCmd.cmd, [...pyCmd.prefixArgs, pyPath], { encoding: 'utf8' }).trim();
+      pyOk = pyOut.includes(`DEC_FNV1A=${tsVec.scaledDigestHex}`);
+    } else {
+      pyOut = 'SKIP: Python 3 not available (or Windows Store stub rejected)';
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -308,8 +342,11 @@ async function main() {
     ),
   };
 
-  console.log('=== HELIX Extended Scientific Verification (I4, I5, I8, I10, I11, I12, DecimalExact) ===');
-  console.log(JSON.stringify({ decimalParity, i4, i5, i8, i10, i11, i12 }, null, 2));
+  const formalProver = runHelixFormalProofSuite();
+  const binaryTransport = runBinaryTransportBenchmark([64, 256, 1024, 4096]);
+
+  console.log('=== HELIX Extended Scientific Verification (FormalProver, BinaryTransport, I4, I5, I8, I10, I11, I12, DecimalExact) ===');
+  console.log(JSON.stringify({ decimalParity, formalProver, binaryTransport, i4, i5, i8, i10, i11, i12 }, null, 2));
 }
 
 main();

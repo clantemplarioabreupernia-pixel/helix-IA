@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-title: "HELIX: A Formally Verified Deterministic Procedural Multi-Target Language with Grammar-Constrained Decoding and Zero-GC Compilation"
+title: "HELIX-00-33 — Máquina Virtual Simbólica Determinista (helix-symbolic-vm v1.6.0)"
 message: "If you use this software or its formal specifications in academic or industrial work, please cite it using the metadata below."
 type: software
 authors:
